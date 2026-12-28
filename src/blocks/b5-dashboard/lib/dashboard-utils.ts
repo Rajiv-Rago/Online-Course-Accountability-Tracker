@@ -1,3 +1,4 @@
+import { currentStreakOn } from '@/blocks/b3-progress-tracking/lib/streak-calculator';
 import {
   startOfISOWeek,
   endOfISOWeek,
@@ -169,48 +170,7 @@ export function getGreeting(timezone?: string): string {
 }
 
 export function calculateStreak(dailyStats: DailyStat[], timezone?: string): number {
-  if (dailyStats.length === 0) return 0;
-
-  // dailyStats are ordered DESC by date
-  const sorted = [...dailyStats].sort(
-    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-  );
-
-  // Use the user's timezone to determine "today"
-  const todayStr = getTodayDateStr(timezone);
-  const todayDate = new Date(todayStr + 'T00:00:00');
-  const yesterdayDate = new Date(todayDate);
-  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-
-  let streak = 0;
-  let checkDate = todayDate;
-
-  // Start from today; if today is not a streak day, try yesterday as starting point
-  const firstStatDate = new Date(sorted[0].date + 'T00:00:00');
-  if (firstStatDate.getTime() === todayDate.getTime()) {
-    if (!sorted[0].streak_day) return 0;
-  } else if (firstStatDate.getTime() === yesterdayDate.getTime()) {
-    checkDate = yesterdayDate;
-  } else {
-    return 0;
-  }
-
-  for (const stat of sorted) {
-    const statDate = new Date(stat.date + 'T00:00:00');
-    if (statDate.getTime() === checkDate.getTime()) {
-      if (stat.streak_day) {
-        streak++;
-        checkDate = new Date(checkDate);
-        checkDate.setDate(checkDate.getDate() - 1);
-      } else {
-        break;
-      }
-    } else if (statDate.getTime() < checkDate.getTime()) {
-      break;
-    }
-  }
-
-  return streak;
+  return currentStreakOn(dailyStats, getTodayDateStr(timezone));
 }
 
 export function calculateWeeklyHours(dailyStats: DailyStat[]): number {

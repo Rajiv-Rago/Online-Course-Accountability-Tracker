@@ -2,6 +2,8 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { currentStreakOn } from '@/blocks/b3-progress-tracking/lib/streak-calculator';
+import { getLocalDate } from '@/lib/dates';
 import type { ActionResult, BuddyWithProfile } from '@/lib/types';
 import type { PublicBuddyActivity } from '../lib/buddy-privacy';
 import { sendBuddyRequestSchema, respondToRequestSchema, removeBuddySchema, buddySearchSchema } from '../lib/buddy-validation';
@@ -383,7 +385,7 @@ export async function getBuddyActivity(buddyUserId: string): Promise<ActionResul
     const [profileResult, sessionsResult, dailyStatsResult, coursesResult, achievementsResult] = await Promise.all([
       admin
         .from('user_profiles')
-        .select('id, display_name, avatar_url')
+        .select('id, display_name, avatar_url, timezone')
         .eq('id', buddyUserId)
         .single(),
       admin
@@ -414,11 +416,8 @@ export async function getBuddyActivity(buddyUserId: string): Promise<ActionResul
     if (profileResult.error) return { error: profileResult.error.message };
 
     // Calculate streak
-    let streak = 0;
-    for (const stat of dailyStatsResult.data ?? []) {
-      if (stat.streak_day) streak++;
-      else break;
-    }
+    const { timezone, ...profile } = profileResult.data;
+    const streak = currentStreakOn(dailyStatsResult.data ?? [], getLocalDate(timezone ?? 'UTC'));
 
     // Calculate hours this week
     const weekMinutes = (sessionsResult.data ?? []).reduce(
@@ -431,7 +430,7 @@ export async function getBuddyActivity(buddyUserId: string): Promise<ActionResul
 
     return {
       data: {
-        profile: profileResult.data,
+        profile,
         streak,
         hoursThisWeek: Math.round((weekMinutes / 60) * 10) / 10,
         activeCoursesCount: (coursesResult.data ?? []).length,

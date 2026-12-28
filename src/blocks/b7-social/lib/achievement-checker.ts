@@ -110,24 +110,6 @@ export function calculateProgress(
 }
 
 /**
- * Calculate current streak from daily_stats rows (ordered date desc).
- * Counts consecutive rows where streak_day = true from the most recent date.
- */
-export function calculateConsecutiveStreak(
-  dailyStats: Pick<DailyStat, 'date' | 'streak_day'>[]
-): number {
-  let streak = 0;
-  for (const stat of dailyStats) {
-    if (stat.streak_day) {
-      streak++;
-    } else {
-      break;
-    }
-  }
-  return streak;
-}
-
-/**
  * Count sessions started after 22:00 local time.
  */
 export function countNightSessions(

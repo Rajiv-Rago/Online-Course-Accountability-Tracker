@@ -8,6 +8,7 @@ import type { DailyStat } from '@/lib/types';
 import { useStreak } from '../hooks/use-streak';
 import { fetchDailyStats } from '../actions/stats-actions';
 import { subDays, format } from 'date-fns';
+import { addDays } from '@/lib/dates';
 import { StreakCalendar } from './streak-calendar';
 import { StreakFreezeButton } from './streak-freeze-button';
 
@@ -31,8 +32,8 @@ export function StreakDisplay() {
   });
 
   const handleFreeze = () => {
-    const yesterday = subDays(new Date(), 1);
-    applyFreeze.mutate(format(yesterday, 'yyyy-MM-dd'));
+    if (!streakData) return;
+    applyFreeze.mutate(addDays(streakData.today, -1));
   };
 
   if (isLoading) {

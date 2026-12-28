@@ -5,6 +5,8 @@ import { revalidatePath } from 'next/cache';
 import type { DailyStat } from '@/lib/types';
 import { STREAK_THRESHOLD_MINUTES } from '../lib/streak-calculator';
 import { checkAchievements } from '@/blocks/b7-social/actions/achievement-actions';
+import { addDays, getLocalDate } from '@/lib/dates';
+import { getUserTimezone, recalculateDailyStats } from '../lib/daily-stats';
 import { sendToChannels } from '@/blocks/b6-notifications/lib/notification-sender';
 
 interface ActionResult<T = void> {
@@ -32,62 +34,21 @@ export async function upsertDailyStats(
 ): Promise<ActionResult<DailyStat>> {
   try {
     const supabase = await createClient();
+    const timezone = await getUserTimezone(supabase, userId);
 
-    // Aggregate all sessions for this user+date
-    const dayStart = date + 'T00:00:00Z';
-    const dayEnd = date + 'T23:59:59.999Z';
+    const { data, error } = await recalculateDailyStats(supabase, userId, date, timezone);
+    if (error) return { error };
 
-    const { data: sessions } = await supabase
-      .from('study_sessions')
-      .select('duration_minutes, modules_completed, course_id')
-      .eq('user_id', userId)
-      .gte('started_at', dayStart)
-      .lte('started_at', dayEnd)
-      .not('ended_at', 'is', null); // exclude active timer sessions
-
-    const totalMinutes = sessions?.reduce(
-      (sum, s) => sum + (s.duration_minutes || 0),
-      0
-    ) ?? 0;
-    const sessionCount = sessions?.length ?? 0;
-    const modulesCompleted = sessions?.reduce(
-      (sum, s) => sum + (s.modules_completed || 0),
-      0
-    ) ?? 0;
-    const coursesStudied = Array.from(
-      new Set(sessions?.map((s) => s.course_id).filter(Boolean) ?? [])
-    );
-
-    const streakDay = totalMinutes >= STREAK_THRESHOLD_MINUTES;
-
-    const { data, error } = await supabase
-      .from('daily_stats')
-      .upsert(
-        {
-          user_id: userId,
-          date,
-          total_minutes: totalMinutes,
-          session_count: sessionCount,
-          modules_completed: modulesCompleted,
-          courses_studied: coursesStudied,
-          streak_day: streakDay,
-        },
-        { onConflict: 'user_id,date' }
-      )
-      .select()
-      .single();
-
-    if (error) return { error: error.message };
+    const totalMinutes = data?.total_minutes ?? 0;
 
     // Check for daily-stats-based achievements (streaks, consistency, dedication)
     await checkAchievements('daily_stats_updated').catch(() => {});
 
     // Create streak_warning notification if user had a streak but didn't study enough today
-    if (!streakDay && totalMinutes > 0) {
+    // (editing an older day must not warn about "today")
+    if (!data?.streak_day && totalMinutes > 0 && date === getLocalDate(timezone)) {
       // Only warn if they were on a streak (check yesterday)
-      const yesterday = new Date(new Date(date).getTime() - 86400000)
-        .toISOString()
-        .split('T')[0];
+      const yesterday = addDays(date, -1);
       const { data: yesterdayStats } = await supabase
         .from('daily_stats')
         .select('streak_day')
@@ -150,37 +111,36 @@ export async function fetchStreakData(): Promise<
     dailyStats: DailyStat[];
     freezeCount: number;
     dailyGoalMinutes: number;
+    today: string;
   }>
 > {
   try {
     const userId = await getAuthUserId();
     const supabase = await createClient();
 
-    const today = new Date();
-    const yearAgo = new Date(today);
-    yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+    const { data: profile, error: profileError } = await supabase
+      .from('user_profiles')
+      .select('streak_freeze_count, daily_study_goal_mins, timezone')
+      .eq('id', userId)
+      .single();
+    if (profileError) return { error: profileError.message };
 
-    const [statsResult, profileResult] = await Promise.all([
-      supabase
-        .from('daily_stats')
-        .select('*')
-        .eq('user_id', userId)
-        .gte('date', yearAgo.toISOString().split('T')[0])
-        .order('date', { ascending: false }),
-      supabase
-        .from('user_profiles')
-        .select('streak_freeze_count, daily_study_goal_minutes')
-        .eq('id', userId)
-        .single(),
-    ]);
+    const today = getLocalDate(profile?.timezone ?? 'UTC');
 
-    if (statsResult.error) return { error: statsResult.error.message };
+    const { data: stats, error: statsError } = await supabase
+      .from('daily_stats')
+      .select('*')
+      .eq('user_id', userId)
+      .gte('date', addDays(today, -365))
+      .order('date', { ascending: false });
+    if (statsError) return { error: statsError.message };
 
     return {
       data: {
-        dailyStats: (statsResult.data ?? []) as DailyStat[],
-        freezeCount: profileResult.data?.streak_freeze_count ?? 0,
-        dailyGoalMinutes: profileResult.data?.daily_study_goal_minutes ?? 60,
+        dailyStats: (stats ?? []) as DailyStat[],
+        freezeCount: profile?.streak_freeze_count ?? 0,
+        dailyGoalMinutes: profile?.daily_study_goal_mins ?? 60,
+        today,
       },
     };
   } catch (e) {
@@ -190,107 +150,20 @@ export async function fetchStreakData(): Promise<
 
 // ---------------------------------------------------------------------------
 // APPLY STREAK FREEZE
+// The checks and both writes run in one database function (migration 00005).
 // ---------------------------------------------------------------------------
 export async function applyStreakFreeze(
   date: string
 ): Promise<ActionResult<{ remainingFreezes: number }>> {
   try {
-    const userId = await getAuthUserId();
+    await getAuthUserId();
     const supabase = await createClient();
 
-    // Check freeze count
-    const { data: profile, error: profileError } = await supabase
-      .from('user_profiles')
-      .select('streak_freeze_count')
-      .eq('id', userId)
-      .single();
-
-    if (profileError || !profile)
-      return { error: 'Could not load profile' };
-    if (profile.streak_freeze_count <= 0)
-      return { error: 'No streak freezes remaining' };
-
-    // Atomically decrement freeze count (prevents double-spend on concurrent requests)
-    const { data: updated, error: updateError } = await supabase.rpc(
-      'decrement_streak_freeze',
-      { p_user_id: userId }
-    ).maybeSingle();
-
-    // If RPC doesn't exist, fall back to guarded update
-    if (updateError?.message?.includes('function') || updateError?.code === '42883') {
-      // Fallback: use a conditional update that only decrements if count > 0
-      const { data: updatedProfile, error: fallbackError } = await supabase
-        .from('user_profiles')
-        .update({ streak_freeze_count: Math.max(0, profile.streak_freeze_count - 1) })
-        .eq('id', userId)
-        .gt('streak_freeze_count', 0)
-        .select('streak_freeze_count')
-        .single();
-
-      if (fallbackError) return { error: fallbackError.message };
-      if (!updatedProfile) return { error: 'No streak freezes remaining' };
-
-      // Upsert daily_stats: only set streak_day = true, preserve existing study data
-      const { data: existingStats } = await supabase
-        .from('daily_stats')
-        .select('*')
-        .eq('user_id', userId)
-        .eq('date', date)
-        .maybeSingle();
-
-      const { error: upsertError } = await supabase
-        .from('daily_stats')
-        .upsert(
-          {
-            user_id: userId,
-            date,
-            total_minutes: existingStats?.total_minutes ?? 0,
-            session_count: existingStats?.session_count ?? 0,
-            modules_completed: existingStats?.modules_completed ?? 0,
-            courses_studied: existingStats?.courses_studied ?? [],
-            streak_day: true,
-          },
-          { onConflict: 'user_id,date' }
-        );
-
-      if (upsertError) return { error: upsertError.message };
-
-      revalidatePath('/progress');
-      return { data: { remainingFreezes: updatedProfile.streak_freeze_count } };
-    }
-
-    if (updateError) return { error: updateError.message };
-
-    // Upsert daily_stats: only set streak_day = true, preserve existing study data
-    const { data: existingStats } = await supabase
-      .from('daily_stats')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('date', date)
-      .maybeSingle();
-
-    const { error: upsertError } = await supabase
-      .from('daily_stats')
-      .upsert(
-        {
-          user_id: userId,
-          date,
-          total_minutes: existingStats?.total_minutes ?? 0,
-          session_count: existingStats?.session_count ?? 0,
-          modules_completed: existingStats?.modules_completed ?? 0,
-          courses_studied: existingStats?.courses_studied ?? [],
-          streak_day: true,
-        },
-        { onConflict: 'user_id,date' }
-      );
-
-    if (upsertError) return { error: upsertError.message };
-
-    const newCount = (updated as { streak_freeze_count?: number })?.streak_freeze_count
-      ?? Math.max(0, profile.streak_freeze_count - 1);
+    const { data, error } = await supabase.rpc('apply_streak_freeze', { p_date: date });
+    if (error) return { error: error.message };
 
     revalidatePath('/progress');
-    return { data: { remainingFreezes: newCount } };
+    return { data: { remainingFreezes: data as number } };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -308,26 +181,26 @@ export async function fetchTodayStats(): Promise<
   try {
     const userId = await getAuthUserId();
     const supabase = await createClient();
-    const todayStr = new Date().toISOString().split('T')[0];
 
-    const [statsResult, profileResult] = await Promise.all([
-      supabase
-        .from('daily_stats')
-        .select('*')
-        .eq('user_id', userId)
-        .eq('date', todayStr)
-        .maybeSingle(),
-      supabase
-        .from('user_profiles')
-        .select('daily_study_goal_minutes')
-        .eq('id', userId)
-        .single(),
-    ]);
+    const { data: profile, error: profileError } = await supabase
+      .from('user_profiles')
+      .select('daily_study_goal_mins, timezone')
+      .eq('id', userId)
+      .single();
+    if (profileError) return { error: profileError.message };
+
+    const { data: stat, error: statError } = await supabase
+      .from('daily_stats')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('date', getLocalDate(profile?.timezone ?? 'UTC'))
+      .maybeSingle();
+    if (statError) return { error: statError.message };
 
     return {
       data: {
-        today: (statsResult.data as DailyStat) ?? null,
-        dailyGoalMinutes: profileResult.data?.daily_study_goal_minutes ?? 60,
+        today: (stat as DailyStat) ?? null,
+        dailyGoalMinutes: profile?.daily_study_goal_mins ?? 60,
       },
     };
   } catch (e) {

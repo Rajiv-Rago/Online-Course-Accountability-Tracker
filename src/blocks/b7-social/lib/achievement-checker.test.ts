@@ -13,7 +13,6 @@ import {
   checkDedication,
   checkSocialButterfly,
   calculateProgress,
-  calculateConsecutiveStreak,
   countNightSessions,
   countEarlySessions,
 } from './achievement-checker';
@@ -179,35 +178,6 @@ describe('calculateProgress', () => {
 
   it('handles missing data gracefully', () => {
     expect(calculateProgress('streak_30', {})).toEqual({ current: 0, target: 30 });
-  });
-});
-
-describe('calculateConsecutiveStreak', () => {
-  it('returns 0 for empty array', () => {
-    expect(calculateConsecutiveStreak([])).toBe(0);
-  });
-
-  it('counts consecutive true values from start', () => {
-    expect(calculateConsecutiveStreak([
-      { date: '2026-02-20', streak_day: true },
-      { date: '2026-02-19', streak_day: true },
-      { date: '2026-02-18', streak_day: true },
-    ])).toBe(3);
-  });
-
-  it('stops at first false', () => {
-    expect(calculateConsecutiveStreak([
-      { date: '2026-02-20', streak_day: true },
-      { date: '2026-02-19', streak_day: false },
-      { date: '2026-02-18', streak_day: true },
-    ])).toBe(1);
-  });
-
-  it('returns 0 when first entry is false', () => {
-    expect(calculateConsecutiveStreak([
-      { date: '2026-02-20', streak_day: false },
-      { date: '2026-02-19', streak_day: true },
-    ])).toBe(0);
   });
 });
 

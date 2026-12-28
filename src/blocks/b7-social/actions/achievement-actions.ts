@@ -1,6 +1,8 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
+import { currentStreakOn } from '@/blocks/b3-progress-tracking/lib/streak-calculator';
+import { getLocalDate } from '@/lib/dates';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Achievement, ActionResult, AchievementType, LockedAchievement } from '@/lib/types';
 import { ACHIEVEMENT_DEFINITIONS } from '../lib/achievement-definitions';
@@ -18,7 +20,6 @@ import {
   checkExplorer,
   checkDedication,
   checkSocialButterfly,
-  calculateConsecutiveStreak,
   countNightSessions,
   countEarlySessions,
   calculateProgress,
@@ -84,7 +85,7 @@ export async function getAchievements(): Promise<ActionResult<AchievementsData>>
     const dailyStats = dailyStatsResult.data ?? [];
     const courses = coursesResult.data ?? [];
 
-    const consecutiveStreak = calculateConsecutiveStreak(dailyStats);
+    const consecutiveStreak = currentStreakOn(dailyStats, getLocalDate(timezone));
     const nightSessionCount = countNightSessions(sessions, timezone);
     const earlySessionCount = countEarlySessions(sessions, timezone);
     const totalMinutes = dailyStats.reduce((sum, d) => sum + d.total_minutes, 0);
@@ -183,7 +184,7 @@ export async function checkAchievements(
     const courses = coursesResult.data ?? [];
     const acceptedBuddies = (buddiesResult.data ?? []).length;
 
-    const consecutiveStreak = calculateConsecutiveStreak(dailyStats);
+    const consecutiveStreak = currentStreakOn(dailyStats, getLocalDate(timezone));
     const totalMinutes = dailyStats.reduce((sum, d) => sum + d.total_minutes, 0);
     const distinctPlatforms = new Set(courses.map((c) => c.platform).filter(Boolean)).size;
 

@@ -17,7 +17,9 @@ import {
   calculateExpectedProgress,
   type RiskContext,
 } from './risk-calculator';
-import type { MotivationStyle } from '@/lib/types';
+import type { MotivationStyle, RiskLevel } from '@/lib/types';
+import { currentStreakOn } from '@/blocks/b3-progress-tracking/lib/streak-calculator';
+import { addDays, daysBetween, getLocalDate } from '@/lib/dates';
 import { sendToChannels } from '@/blocks/b6-notifications/lib/notification-sender';
 
 // ---------------------------------------------------------------------------
@@ -70,21 +72,6 @@ const MAX_SESSION_HISTORY_TOKENS = 2000;
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Get today's date string in the user's timezone (defaults to UTC). */
-function getTodayInTimezone(timezone: string): string {
-  try {
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-    return formatter.format(new Date()); // "YYYY-MM-DD"
-  } catch {
-    return new Date().toISOString().split('T')[0]; // fallback to UTC
-  }
-}
-
 /** Truncate text and only append "..." if actually truncated. */
 function truncateText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
@@ -94,6 +81,37 @@ function truncateText(text: string, maxLength: number): string {
 // ---------------------------------------------------------------------------
 // Intervention → Notification bridge
 // ---------------------------------------------------------------------------
+
+const NOTIFICATION_COOLDOWN_DAYS = 7;
+
+/**
+ * Whether this course already had a risk alert or AI suggestion this week.
+ * A course whose risk has risen to high or critical since then may notify again.
+ */
+async function wasRecentlyNotified(
+  supabase: ReturnType<typeof createAdminClient>,
+  userId: string,
+  courseId: string,
+  riskLevel: RiskLevel,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('metadata')
+    .eq('user_id', userId)
+    .eq('metadata->>course_id', courseId)
+    .or('type.eq.risk_alert,metadata->>source.eq.ai_intervention')
+    .gte('created_at', new Date(Date.now() - NOTIFICATION_COOLDOWN_DAYS * 86400000).toISOString());
+
+  if (error) return true; // missing one nudge is better than repeating it daily
+  if (!data?.length) return false;
+
+  // AI suggestions carry no risk level, so they rank below any alert
+  const rank = (level?: string) => (level === 'critical' ? 2 : level === 'high' ? 1 : 0);
+  const highestSent = Math.max(
+    ...data.map((n) => rank((n.metadata as { risk_level?: string } | null)?.risk_level)),
+  );
+  return rank(riskLevel) <= highestSent;
+}
 
 /**
  * Send a notification for the top actionable AI intervention.
@@ -193,7 +211,8 @@ export async function runDailyAnalysis(config?: PipelineConfig): Promise<{
   }
 
   for (const user of users) {
-    const today = getTodayInTimezone(user.timezone ?? 'UTC');
+    const timezone = user.timezone ?? 'UTC';
+    const today = getLocalDate(timezone);
     const userModel = config?.model ?? user.preferred_ai_model ?? DEFAULT_MODEL;
 
     // Get in_progress courses for this user
@@ -215,16 +234,10 @@ export async function runDailyAnalysis(config?: PipelineConfig): Promise<{
       .from('daily_stats')
       .select('streak_day, date')
       .eq('user_id', user.id)
-      .order('date', { ascending: false })
-      .limit(30);
+      .gte('date', addDays(today, -365))
+      .order('date', { ascending: false });
 
-    let currentStreak = 0;
-    if (streakData) {
-      for (const day of streakData) {
-        if (day.streak_day) currentStreak++;
-        else break;
-      }
-    }
+    const currentStreak = currentStreakOn(streakData ?? [], today);
 
     for (const course of courses) {
       try {
@@ -240,16 +253,16 @@ export async function runDailyAnalysis(config?: PipelineConfig): Promise<{
           .order('started_at', { ascending: false });
 
         const recentSessions: SessionSummary[] = (sessions ?? []).map((s) => ({
-          date: new Date(s.started_at).toISOString().split('T')[0],
+          date: getLocalDate(timezone, new Date(s.started_at)),
           durationMinutes: s.duration_minutes,
           modulesCompleted: s.modules_completed,
         }));
 
-        // Calculate days inactive
-        const lastSessionDate = recentSessions[0]?.date ?? null;
-        const daysInactive = lastSessionDate
-          ? Math.floor((Date.now() - new Date(lastSessionDate).getTime()) / 86400000)
-          : 30;
+        // Calculate days inactive. With no recent session, count from when the
+        // course was added so a new course isn't treated as abandoned.
+        const lastActiveDate =
+          recentSessions[0]?.date ?? getLocalDate(timezone, new Date(course.created_at));
+        const daysInactive = Math.min(30, Math.max(0, daysBetween(lastActiveDate, today)));
 
         // Build prompt context
         const promptContext: CourseAnalysisPromptContext = {
@@ -366,6 +379,9 @@ export async function runDailyAnalysis(config?: PipelineConfig): Promise<{
         } else {
           processed++;
 
+          // Alert again within a week only if the course's risk has risen
+          if (await wasRecentlyNotified(supabase, user.id, course.id, risk.level)) continue;
+
           // Create risk_alert notification for high or critical risk courses
           const riskAlertSent = risk.level === 'high' || risk.level === 'critical';
           if (riskAlertSent) {
@@ -445,7 +461,7 @@ export async function generateWeeklyReports(config?: PipelineConfig): Promise<{
   // Get all onboarded users (include preferred model)
   const { data: users, error: usersError } = await supabase
     .from('user_profiles')
-    .select('id, motivation_style, notify_weekly_report, preferred_ai_model')
+    .select('id, motivation_style, notify_weekly_report, preferred_ai_model, timezone')
     .eq('onboarding_completed', true);
 
   if (usersError || !users) {
@@ -504,18 +520,12 @@ export async function generateWeeklyReports(config?: PipelineConfig): Promise<{
       // Get streak length
       const { data: streakData } = await supabase
         .from('daily_stats')
-        .select('streak_day')
+        .select('date, streak_day')
         .eq('user_id', user.id)
-        .order('date', { ascending: false })
-        .limit(30);
+        .gte('date', addDays(weekEndStr, -365))
+        .order('date', { ascending: false });
 
-      let streakLength = 0;
-      if (streakData) {
-        for (const day of streakData) {
-          if (day.streak_day) streakLength++;
-          else break;
-        }
-      }
+      const streakLength = currentStreakOn(streakData ?? [], getLocalDate(user.timezone ?? 'UTC'));
 
       // M5 fix: Previous week also uses .lt() with exclusive upper bound
       const { data: prevSessions } = await supabase

@@ -4,7 +4,8 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { ActionResult, LeaderboardEntry } from '@/lib/types';
 import { getCurrentWeekRange, rankEntries } from '../lib/leaderboard-calculator';
-import { calculateConsecutiveStreak } from '../lib/achievement-checker';
+import { currentStreakOn } from '@/blocks/b3-progress-tracking/lib/streak-calculator';
+import { getLocalDate } from '@/lib/dates';
 
 // =============================================================================
 // getWeeklyLeaderboard
@@ -37,7 +38,7 @@ export async function getWeeklyLeaderboard(): Promise<ActionResult<LeaderboardEn
     const [profilesResult, sessionsResult, dailyStatsResult] = await Promise.all([
       admin
         .from('user_profiles')
-        .select('id, display_name, avatar_url')
+        .select('id, display_name, avatar_url, timezone')
         .in('id', ids),
       admin
         .from('study_sessions')
@@ -54,7 +55,7 @@ export async function getWeeklyLeaderboard(): Promise<ActionResult<LeaderboardEn
     ]);
 
     const profileMap = new Map(
-      (profilesResult.data ?? []).map((p: { id: string; display_name: string; avatar_url: string | null }) => [p.id, p])
+      (profilesResult.data ?? []).map((p: { id: string; display_name: string; avatar_url: string | null; timezone: string | null }) => [p.id, p])
     );
 
     // Aggregate sessions per user
@@ -79,7 +80,7 @@ export async function getWeeklyLeaderboard(): Promise<ActionResult<LeaderboardEn
       const profile = profileMap.get(id);
       const agg = sessionAgg.get(id) ?? { minutes: 0, count: 0 };
       const userStats = statsPerUser.get(id) ?? [];
-      const streak = calculateConsecutiveStreak(userStats);
+      const streak = currentStreakOn(userStats, getLocalDate(profile?.timezone ?? 'UTC'));
 
       return {
         user_id: id,

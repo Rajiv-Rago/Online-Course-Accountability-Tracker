@@ -40,14 +40,15 @@ INSERT INTO auth.users (
 -- The on_auth_user_created trigger will auto-create the profile,
 -- but we update it with full onboarding data:
 UPDATE public.user_profiles SET
-  full_name              = 'Alex Developer',
+  display_name           = 'Alex Developer',
   avatar_url             = 'https://api.dicebear.com/7.x/avataaars/svg?seed=alex',
   timezone               = 'America/New_York',
   theme                  = 'dark',
-  motivation_style       = 'data_driven',
-  preferred_study_days   = '["mon","tue","wed","thu","fri","sat"]'::jsonb,
-  preferred_study_time   = 'evening',
-  daily_study_goal_minutes = 45,
+  motivation_style       = 'balanced',
+  preferred_days         = '{mon,tue,wed,thu,fri,sat}',
+  preferred_time_start   = '18:00',
+  preferred_time_end     = '22:00',
+  daily_study_goal_mins  = 45,
   experience_level       = 'intermediate',
   onboarding_completed   = true,
   streak_freeze_count    = 2

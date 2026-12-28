@@ -74,8 +74,7 @@ describe('Integration: B3 Daily Stats Cron', () => {
     const cronRoute = read('app/api/cron/daily-stats/route.ts');
     expect(cronRoute).not.toContain('TODO');
     expect(cronRoute).not.toContain('not yet implemented');
-    expect(cronRoute).toContain('daily_stats');
-    expect(cronRoute).toContain('upsert');
+    expect(cronRoute).toContain('recalculateDailyStats');
   });
 });
 

@@ -17,13 +17,13 @@ npm run test:e2e:ui  # Playwright with interactive UI
 
 ### Test Stack
 
-- **Vitest** (868 tests, 41 files) — Unit, integration, server action, security, and spec compliance tests. Config: `vitest.config.ts`. Global setup mocks Supabase, Vercel AI SDK, and Next.js server utilities.
+- **Vitest** (about 1,900 tests) — Unit, integration, server action, security, and spec compliance tests. Config: `vitest.config.ts`. Global setup mocks Supabase, Vercel AI SDK, and Next.js server utilities.
 - **Playwright** (104 tests, 8 files) — E2E browser tests across chromium + mobile. Config: `playwright.config.ts`. Auth tests in `e2e/auth.spec.ts` run without credentials. Authenticated tests require `E2E_USER_EMAIL` and `E2E_USER_PASSWORD` env vars.
 - Test infrastructure: `src/test/` (mocks, factories, helpers). E2E helpers: `e2e/helpers/`.
 
 ## Architecture
 
-AI-powered course accountability tracker built with **Next.js 14 App Router**, **Supabase** (Postgres + Auth), **Vercel AI SDK** (multi-provider: OpenAI, Anthropic, Google, Groq, Cerebras), deployed on **Vercel**.
+AI-powered course accountability tracker built with **Next.js 15 App Router** (React 19), **Supabase** (Postgres + Auth), **Vercel AI SDK** (multi-provider: OpenAI, Anthropic, Google, Groq, Cerebras), deployed on **Vercel**.
 
 ### Routing & Layouts
 
@@ -44,6 +44,8 @@ Supabase Auth with JWT. Session validated in middleware (`src/lib/supabase/middl
 All data access goes through Supabase. Authorization is enforced via Row-Level Security policies filtering by `auth.uid()` — no custom auth logic needed in app code. Mutations should use **server actions** (not API routes). API routes are reserved for cron jobs, webhooks, and external integrations.
 
 Database schema: 10 tables defined in `supabase/migrations/00001_foundation.sql`. JSONB columns store flexible AI outputs.
+
+Days (`daily_stats.date`, streaks) are calendar days in the user's profile timezone, not UTC. Use the helpers in `src/lib/dates.ts`, and `currentStreakOn` for streaks.
 
 ### State Management
 

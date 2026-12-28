@@ -1,3 +1,4 @@
+import { addDays, getLocalDate } from '@/lib/dates';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { setMockUser, clearMockUser, setMockAdminClient, DEFAULT_USER } from '@/test/helpers/auth';
 import { buildAchievement } from '@/test/factories';
@@ -47,11 +48,12 @@ describe('getAchievements', () => {
     mockClient.__setResult('study_sessions', 'select', { data: [
       { id: 's1', started_at: '2024-06-15T14:00:00Z', duration_minutes: 30 },
     ], error: null });
-    // Streak days
+    // Three streak days ending today
+    const today = getLocalDate('UTC');
     mockClient.__setResult('daily_stats', 'select', { data: [
-      { date: '2024-06-15', total_minutes: 30, streak_day: true },
-      { date: '2024-06-14', total_minutes: 45, streak_day: true },
-      { date: '2024-06-13', total_minutes: 20, streak_day: true },
+      { date: today, total_minutes: 30, streak_day: true },
+      { date: addDays(today, -1), total_minutes: 45, streak_day: true },
+      { date: addDays(today, -2), total_minutes: 20, streak_day: true },
     ], error: null });
     mockClient.__setResult('courses', 'select', { data: [], error: null });
     mockClient.__setResult('study_buddies', 'select', { data: [], error: null });

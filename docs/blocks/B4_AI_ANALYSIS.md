@@ -840,9 +840,7 @@ function calculateAdjustedRisk(context: RiskAdjustmentContext): {
 
 | Condition | Score Adjustment | Rationale |
 |---|---|---|
-| Days since last session: 2-3 days | +5 per day over 1 | Early warning of disengagement |
-| Days since last session: 4-7 days | +10 per day over 3 | Significant gap |
-| Days since last session: 7+ days | +15 (capped) | High risk threshold reached |
+| Days since last session: 3+ days | +5 per day over 2, capped at +15 | Disengagement, without outweighing the AI score. A course with no sessions counts from the day it was added |
 | Streak broken in last 3 days | +10 | Momentum loss indicator |
 | Weekly hours declining > 20% | +10 | Negative trend |
 | Weekly hours declining > 50% | +15 (replaces above) | Severe negative trend |
@@ -852,6 +850,8 @@ function calculateAdjustedRisk(context: RiskAdjustmentContext): {
 | On track or ahead of schedule | -5 | Low risk indicator |
 
 **Final score**: `Math.max(0, Math.min(100, baseScore + sum(adjustments)))`
+
+**Notifications**: a course gets at most one round of alerts per 7 days, unless its risk has risen to a higher alert level (`high`, then `critical`).
 
 **Risk Level Thresholds**:
 - `low`: 0-25

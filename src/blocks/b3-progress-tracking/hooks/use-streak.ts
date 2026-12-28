@@ -12,6 +12,8 @@ export interface StreakData {
   lastStudyDate: string | null;
   isStudiedToday: boolean;
   dailyGoalMinutes: number;
+  /** Today in the user's profile timezone, "YYYY-MM-DD" */
+  today: string;
 }
 
 export function useStreak() {
@@ -23,9 +25,11 @@ export function useStreak() {
       const result = await fetchStreakData();
       if (result.error) throw new Error(result.error);
 
-      const { dailyStats, freezeCount, dailyGoalMinutes } = result.data!;
-      const today = new Date();
-      const streakResult = calculateStreaks(dailyStats, today);
+      const { dailyStats, freezeCount, dailyGoalMinutes, today } = result.data!;
+      const streakResult = calculateStreaks(
+        dailyStats,
+        new Date(`${today}T00:00:00Z`)
+      );
 
       return {
         currentStreak: streakResult.currentStreak,
@@ -34,6 +38,7 @@ export function useStreak() {
         lastStudyDate: streakResult.lastStudyDate,
         isStudiedToday: streakResult.isStudiedToday,
         dailyGoalMinutes,
+        today,
       } as StreakData;
     },
     staleTime: 60_000,
@@ -51,6 +56,7 @@ export function useStreak() {
         );
         queryClient.invalidateQueries({ queryKey: ['streak'] });
         queryClient.invalidateQueries({ queryKey: ['daily-stats'] });
+        queryClient.invalidateQueries({ queryKey: ['streak-calendar'] });
       }
     },
     onError: (error) => toast.error(error.message),

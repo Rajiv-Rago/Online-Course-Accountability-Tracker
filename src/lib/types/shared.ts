@@ -44,6 +44,7 @@ export interface UserProfile {
   preferred_time_end: string | null;            // time, default '17:00'
   daily_study_goal_mins: number;                // default 60
   weekly_study_goal_mins: number;               // default 300
+  streak_freeze_count: number;                  // default 3
   notify_email: boolean;                        // default true
   notify_push: boolean;                         // default true
   notify_slack: boolean;                        // default false
@@ -111,7 +112,8 @@ export interface DailyStat {
   session_count: number;                        // default 0
   modules_completed: number;                    // default 0
   courses_studied: string[];                    // JSONB array of course UUID strings
-  streak_day: boolean;                          // default false, true when daily goal met
+  streak_day: boolean;                          // default false, true at 15+ minutes or when frozen
+  frozen: boolean;                              // default false, true when a streak freeze was spent
   created_at: string;                           // ISO 8601 timestamptz
   updated_at: string;                           // ISO 8601 timestamptz
 }

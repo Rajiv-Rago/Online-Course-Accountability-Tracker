@@ -147,6 +147,50 @@ describe('upsertDailyStats', () => {
   });
 });
 
+describe('upsertDailyStats: local days and freezes', () => {
+  beforeEach(() => {
+    mockClient.__setResult('daily_stats', 'upsert', { data: buildDailyStat(), error: null });
+  });
+
+  it('keeps a frozen day as a streak day when it is recalculated', async () => {
+    mockClient.__setResult('study_sessions', 'select', { data: [], error: null });
+    mockClient.__setResult('daily_stats', 'select', { data: { frozen: true }, error: null });
+
+    const { upsertDailyStats } = await import('./stats-actions');
+    await upsertDailyStats(DEFAULT_USER.id, '2024-06-15');
+
+    const [call] = mockClient.__getCalls('daily_stats', 'upsert');
+    expect(call.data).toMatchObject({ total_minutes: 0, streak_day: true });
+  });
+
+  it('does not overwrite the day when sessions cannot be read', async () => {
+    mockClient.__setResult('study_sessions', 'select', { data: null, error: { message: 'down' } });
+
+    const { upsertDailyStats } = await import('./stats-actions');
+    const result = await upsertDailyStats(DEFAULT_USER.id, '2024-06-15');
+
+    expect(result.error).toBe('down');
+    expect(mockClient.__getCalls('daily_stats', 'upsert')).toHaveLength(0);
+  });
+
+  it('does not warn about today when an older day is edited', async () => {
+    mockClient.__setResult('study_sessions', 'select', {
+      data: [{ duration_minutes: 5, modules_completed: 0, course_id: 'c1' }],
+      error: null,
+    });
+    mockClient.__setResult('daily_stats', 'upsert', {
+      data: buildDailyStat({ total_minutes: 5, streak_day: false }),
+      error: null,
+    });
+    mockClient.__setResult('daily_stats', 'select', { data: { streak_day: true }, error: null });
+
+    const { upsertDailyStats } = await import('./stats-actions');
+    await upsertDailyStats(DEFAULT_USER.id, '2024-06-15');
+
+    expect(mockClient.__getCalls('notifications', 'insert')).toHaveLength(0);
+  });
+});
+
 describe('fetchDailyStats', () => {
   it('returns stats ordered by date ascending', async () => {
     const stats = [
@@ -190,7 +234,7 @@ describe('fetchStreakData', () => {
     ];
     mockClient.__setTableResult('daily_stats', { data: stats, error: null });
     mockClient.__setTableResult('user_profiles', {
-      data: { streak_freeze_count: 3, daily_study_goal_minutes: 45 },
+      data: { streak_freeze_count: 3, daily_study_goal_mins: 45 },
       error: null,
     });
 
@@ -223,89 +267,25 @@ describe('fetchStreakData', () => {
 });
 
 describe('applyStreakFreeze', () => {
-  it('decrements freeze count and marks streak_day=true for the date (fallback path)', async () => {
-    mockClient.__setResult('user_profiles', 'select', {
-      data: { streak_freeze_count: 2 },
-      error: null,
-    });
-    // RPC returns function-not-found error to trigger fallback path
-    const rpcChain: Record<string, unknown> = {};
-    rpcChain.maybeSingle = vi.fn(() => rpcChain);
-    rpcChain.then = function (resolve: (v: unknown) => void) {
-      resolve({ data: null, error: { message: 'function does not exist', code: '42883' } });
-    };
-    mockClient.rpc.mockReturnValue(rpcChain);
-    // Fallback: update user_profiles (decrement)
-    mockClient.__setResult('user_profiles', 'update', {
-      data: { streak_freeze_count: 1 },
-      error: null,
-    });
-    // For the daily_stats query + upsert in the freeze flow
-    mockClient.__setResult('daily_stats', 'select', { data: null, error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
+  it('spends the freeze through the database function', async () => {
+    mockClient.rpc.mockResolvedValue({ data: 2, error: null });
 
     const { applyStreakFreeze } = await import('./stats-actions');
     const result = await applyStreakFreeze('2024-06-15');
 
-    expect(result.data!.remainingFreezes).toBe(1);
-
-    // Verify daily_stats was upserted with streak_day=true
-    const dailyUpserts = mockClient.__getCalls('daily_stats', 'upsert');
-    expect(dailyUpserts.length).toBeGreaterThanOrEqual(1);
-    const upsertedData = dailyUpserts[0].data as Record<string, unknown>;
-    expect(upsertedData.streak_day).toBe(true);
-    expect(upsertedData.date).toBe('2024-06-15');
-    expect(upsertedData.user_id).toBe(DEFAULT_USER.id);
+    expect(mockClient.rpc).toHaveBeenCalledWith('apply_streak_freeze', { p_date: '2024-06-15' });
+    expect(result.data!.remainingFreezes).toBe(2);
   });
 
-  it('preserves existing study data when applying freeze', async () => {
-    mockClient.__setResult('user_profiles', 'select', {
-      data: { streak_freeze_count: 1 },
-      error: null,
-    });
-    const rpcChain: Record<string, unknown> = {};
-    rpcChain.maybeSingle = vi.fn(() => rpcChain);
-    rpcChain.then = function (resolve: (v: unknown) => void) {
-      resolve({ data: null, error: { message: 'function does not exist', code: '42883' } });
-    };
-    mockClient.rpc.mockReturnValue(rpcChain);
-    mockClient.__setResult('user_profiles', 'update', {
-      data: { streak_freeze_count: 0 },
-      error: null,
-    });
-    // Existing stats for this date (user studied 10 min but not enough for streak)
-    mockClient.__setResult('daily_stats', 'select', {
-      data: { total_minutes: 10, session_count: 1, modules_completed: 1, courses_studied: ['c1'] },
-      error: null,
-    });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
-
-    const { applyStreakFreeze } = await import('./stats-actions');
-    await applyStreakFreeze('2024-06-15');
-
-    // Verify upsert preserves existing study data but sets streak_day=true
-    const dailyUpserts = mockClient.__getCalls('daily_stats', 'upsert');
-    const upsertedData = dailyUpserts[0].data as Record<string, unknown>;
-    expect(upsertedData.total_minutes).toBe(10); // preserved
-    expect(upsertedData.session_count).toBe(1); // preserved
-    expect(upsertedData.modules_completed).toBe(1); // preserved
-    expect(upsertedData.courses_studied).toEqual(['c1']); // preserved
-    expect(upsertedData.streak_day).toBe(true); // overridden to true
-  });
-
-  it('rejects when no freezes remaining', async () => {
-    mockClient.__setResult('user_profiles', 'select', {
-      data: { streak_freeze_count: 0 },
-      error: null,
+  it('passes on the reason when the database rejects the freeze', async () => {
+    mockClient.rpc.mockResolvedValue({
+      data: null,
+      error: { message: 'No streak freezes remaining' },
     });
 
     const { applyStreakFreeze } = await import('./stats-actions');
     const result = await applyStreakFreeze('2024-06-15');
     expect(result.error).toBe('No streak freezes remaining');
-
-    // No daily_stats operations should have been attempted
-    const dailyUpserts = mockClient.__getCalls('daily_stats', 'upsert');
-    expect(dailyUpserts).toHaveLength(0);
   });
 
   it('returns error when unauthenticated', async () => {
@@ -322,7 +302,7 @@ describe('fetchTodayStats', () => {
     const stat = buildDailyStat({ total_minutes: 45, session_count: 3 });
     mockClient.__setTableResult('daily_stats', { data: stat, error: null });
     mockClient.__setTableResult('user_profiles', {
-      data: { daily_study_goal_minutes: 90 },
+      data: { daily_study_goal_mins: 90 },
       error: null,
     });
 

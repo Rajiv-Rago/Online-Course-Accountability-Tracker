@@ -21,7 +21,6 @@ export function calculateStreaks(
   dailyStats: Array<{
     date: string;
     streak_day: boolean;
-    total_minutes: number;
   }>,
   today: Date
 ): StreakResult {
@@ -87,6 +86,14 @@ export function calculateStreaks(
     lastStudyDate,
     isStudiedToday,
   };
+}
+
+/** Current streak as of a local date ("YYYY-MM-DD"). */
+export function currentStreakOn(
+  dailyStats: Array<{ date: string; streak_day: boolean }>,
+  today: string
+): number {
+  return calculateStreaks(dailyStats, new Date(`${today}T00:00:00Z`)).currentStreak;
 }
 
 function calculateLongestStreak(

@@ -10,6 +10,8 @@ import {
   type UpdateSessionInput,
 } from '../lib/session-validation';
 import { upsertDailyStats } from './stats-actions';
+import { getUserTimezone } from '../lib/daily-stats';
+import { getLocalDate, localTimeToUtc } from '@/lib/dates';
 import { checkAchievements } from '@/blocks/b7-social/actions/achievement-actions';
 
 interface ActionResult<T = void> {
@@ -38,7 +40,9 @@ export async function createSession(
     const parsed = createSessionSchema.parse(input);
 
     const supabase = await createClient();
-    const startedAt = new Date(parsed.date + 'T12:00:00Z').toISOString();
+    // Only the day is known, so record it as noon in the user's timezone
+    const timezone = await getUserTimezone(supabase, userId);
+    const startedAt = localTimeToUtc(parsed.date, '12:00', timezone).toISOString();
 
     const { data, error } = await supabase
       .from('study_sessions')
@@ -122,9 +126,8 @@ export async function updateSession(
     if (error) return { error: error.message };
 
     // Recalculate daily stats for the session date
-    const sessionDate = new Date(existing.started_at)
-      .toISOString()
-      .split('T')[0];
+    const timezone = await getUserTimezone(supabase, userId);
+    const sessionDate = getLocalDate(timezone, new Date(existing.started_at));
     await upsertDailyStats(userId, sessionDate);
 
     // Update course progress if modules or duration changed
@@ -174,9 +177,8 @@ export async function deleteSession(
     if (error) return { error: error.message };
 
     // Recalculate daily stats for the affected date
-    const sessionDate = new Date(existing.started_at)
-      .toISOString()
-      .split('T')[0];
+    const timezone = await getUserTimezone(supabase, userId);
+    const sessionDate = getLocalDate(timezone, new Date(existing.started_at));
     await upsertDailyStats(userId, sessionDate);
 
     // Subtract from course progress

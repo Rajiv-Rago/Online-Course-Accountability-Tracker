@@ -29,6 +29,8 @@ export interface RiskResult {
 // Pure risk scoring functions
 // ---------------------------------------------------------------------------
 
+const MAX_INACTIVITY_DELTA = 15;
+
 export function riskLevelFromScore(score: number): RiskLevel {
   if (score >= 75) return 'critical';
   if (score >= 50) return 'high';
@@ -58,9 +60,9 @@ export function calculateAdjustedRisk(
   const adjustments: RiskAdjustment[] = [];
   let score = aiRiskScore;
 
-  // Days inactive: +5 per day after 2 days
+  // Days inactive: +5 per day after 2 days, capped so it can't outweigh the AI score
   if (ctx.daysInactive > 2) {
-    const delta = (ctx.daysInactive - 2) * 5;
+    const delta = Math.min((ctx.daysInactive - 2) * 5, MAX_INACTIVITY_DELTA);
     adjustments.push({ factor: 'Days inactive', delta });
     score += delta;
   }

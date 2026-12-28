@@ -48,6 +48,11 @@ describe('calculateAdjustedRisk', () => {
     expect(result.score).toBe(35);
   });
 
+  it('caps the inactivity penalty so the AI score still matters', () => {
+    expect(calculateAdjustedRisk(baseCtx({ daysInactive: 30 }), 10).score).toBe(25);
+    expect(calculateAdjustedRisk(baseCtx({ daysInactive: 30 }), 60).score).toBe(75);
+  });
+
   it('does not adjust for 2 or fewer inactive days', () => {
     const result = calculateAdjustedRisk(baseCtx({ daysInactive: 2 }), 20);
     expect(result.adjustments.find(a => a.factor === 'Days inactive')).toBeUndefined();

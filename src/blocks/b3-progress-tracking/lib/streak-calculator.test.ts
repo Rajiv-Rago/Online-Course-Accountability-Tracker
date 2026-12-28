@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   STREAK_THRESHOLD_MINUTES,
   calculateStreaks,
+  currentStreakOn,
 } from './streak-calculator';
 
 // Helper to create a daily stat entry
@@ -236,5 +237,21 @@ describe('calculateStreaks', () => {
     const result = calculateStreaks(data, TODAY);
     expect(result.currentStreak).toBe(3);
     expect(result.longestStreak).toBe(3);
+  });
+});
+
+describe('currentStreakOn', () => {
+  const day = (date: string, streak_day = true) => ({ date, streak_day });
+
+  it('stops at a day with no row at all', () => {
+    expect(currentStreakOn([day('2026-03-10'), day('2026-03-09'), day('2026-03-06')], '2026-03-10')).toBe(2);
+  });
+
+  it('is 0 when the last study day was before yesterday', () => {
+    expect(currentStreakOn([day('2026-03-07'), day('2026-03-06')], '2026-03-10')).toBe(0);
+  });
+
+  it('keeps the streak while today is not finished yet', () => {
+    expect(currentStreakOn([day('2026-03-10', false), day('2026-03-09')], '2026-03-10')).toBe(1);
   });
 });

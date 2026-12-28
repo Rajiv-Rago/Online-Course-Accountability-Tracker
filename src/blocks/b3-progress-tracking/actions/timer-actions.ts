@@ -4,6 +4,8 @@ import { createClient } from '@/lib/supabase/server';
 import { revalidatePath } from 'next/cache';
 import type { StudySession } from '@/lib/types';
 import { upsertDailyStats } from './stats-actions';
+import { getUserTimezone } from '../lib/daily-stats';
+import { getLocalDate } from '@/lib/dates';
 import { checkAchievements } from '@/blocks/b7-social/actions/achievement-actions';
 
 interface ActionResult<T = void> {
@@ -133,9 +135,8 @@ export async function finalizeTimerSession(
     }
 
     // Recalculate daily stats
-    const sessionDate = new Date(session.started_at)
-      .toISOString()
-      .split('T')[0];
+    const timezone = await getUserTimezone(supabase, userId);
+    const sessionDate = getLocalDate(timezone, new Date(session.started_at));
     await upsertDailyStats(userId, sessionDate);
 
     // Check for session-based achievements
