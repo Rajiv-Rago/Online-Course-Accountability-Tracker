@@ -95,7 +95,7 @@ Run the checks for what you changed, in this order:
 2. `npx tsc --noEmit`
 3. `npm run lint`
 4. `npm test`
-5. `npm run build`, when pages, routes, config or dependencies changed:
+5. `npm run build`, when pages, their components, routes, config or dependencies changed:
 
    ```bash
    env NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=x \
@@ -110,6 +110,7 @@ Run the checks for what you changed, in this order:
 - Known failures before your change: (measured 2026-12-28 at `ee38ccf`; remove each as it is fixed)
   - `npx tsc --noEmit` reports 119 errors, all in `*.test.*` files. Add none, and none
     outside tests.
-  - `supabase/seed.sql` fails on a renamed column. Use `stack.sh up`, which has its own data.
+  - `supabase/seed.sql` fails on a renamed column. Use
+    `.agents/skills/uat-tester/stack.sh up <name>`, which has its own data.
   - `npm run test:e2e` expects port 3000 while the app uses 3001, and most of it is
     skipped without `E2E_USER_EMAIL` and `E2E_USER_PASSWORD`.

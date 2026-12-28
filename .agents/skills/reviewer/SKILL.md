@@ -30,9 +30,16 @@ builder through the orchestrator.
    - `daily_stats` counted twice: a trigger adds each new session and `upsertDailyStats`
      recalculates; edits and deletes don't fire the trigger;
    - dates around midnight, and weeks, outside UTC.
-4. **Run the checks** yourself in the builder's worktree. Confirm each new regression
-   test fails without the fix, in a temporary worktree that you remove afterwards.
-   Leave the builder's worktree unchanged.
+4. **Run the checks** yourself in the builder's worktree. For SQL, RLS or admin queries,
+   use the disposable database as in step 4 of `.agents/skills/builder/SKILL.md`. Confirm each new regression
+   test fails without the fix, and leave the builder's worktree unchanged:
+
+   ```bash
+   T=$(mktemp -d); git -C <worktree> worktree add --detach "$T/wt" <head>
+   cd "$T/wt" && git checkout <last commit before the fix> -- <source files, not tests>
+   # delete source files the fix added, set up as AGENTS.md says, run the test: it must fail
+   git -C <worktree> worktree remove --force "$T/wt"
+   ```
 5. **Write findings:**
 
    ```
@@ -43,7 +50,7 @@ builder through the orchestrator.
 
    Only report problems tied to a failure. Style and ideas go under Notes.
 6. **Verdict:** `APPROVED` when nothing needs fixing, otherwise `CHANGES NEEDED`. If
-   approved, do the reviewer's part of `.agents/skills/orchestrator/merge.md`.
+   approved, do only the reviewer's part of `.agents/skills/orchestrator/merge.md`.
 
 ## Report
 
@@ -56,5 +63,5 @@ Not run: <check and reason, or "none">
 Findings: <list or "none">
 Notes: <or "none">
 Needs the user's decision: <or "none">
-Merge: <result, or "not merged: <reason>">
+Approved head: <sha, or "none">
 ```

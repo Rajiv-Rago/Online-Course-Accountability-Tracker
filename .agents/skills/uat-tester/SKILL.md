@@ -9,17 +9,21 @@ Test in a browser, write a report and commit only that report. Don't fix code.
 
 1. **Check your tools.** Call `preview_status`. If the preview tools are missing, report
    that and stop.
-2. **Start a disposable stack** from your worktree, on free ports with its own database.
+2. **Check the commit.** In the brief's worktree, `git rev-parse HEAD` must be the commit to
+   test and `git status --porcelain` must be empty. If not, stop and report. Set the
+   worktree up as `AGENTS.md` says.
+3. **Start a disposable stack** from that worktree, on free ports with its own database.
    Pass only the variables it needs, with fake keys. Never use the user's running app,
    real data, or real AI, email or webhooks.
 
    ```bash
-   .agents/skills/uat-tester/stack.sh up <name>   # prints the app address
+   .agents/skills/uat-tester/stack.sh up <name>   # prints the app address; name: a-z, 0-9, -, up to 21
    ```
 
-3. **Check the seed.** `up` also adds the demo users listed below; `seed.mjs` has the details.
+4. **Seed.** `up` adds the demo users listed below and fails if it can't. `seed.mjs` has the
+   details. If `up` fails, report its output and mark every scenario not tested.
 
-4. **Test** the scenarios in your brief and the matching ones here:
+5. **Test** the scenarios in your brief and the matching ones here:
    - Users, all with password `local-password-1`: `alex@example.com` and
      `blair@example.com` (a course, sessions and a saved analysis each), `casey@example.com`
      (empty account), `new@example.com` (not onboarded).
@@ -35,7 +39,7 @@ Test in a browser, write a report and commit only that report. Don't fix code.
    - Use `preview_open` with `profileId: "incognito"` and `reuseExistingTab: false`.
    - Take a new `preview_snapshot` after every navigation or change; old refs go stale.
    - Check a narrow layout with `preview_resize`. Note console errors and failed requests.
-5. **Write** `docs/uat/<YYYY-MM-DD>-<topic>.md`:
+6. **Write** `docs/uat/<YYYY-MM-DD>-<topic>.md`:
 
    ```
    # UAT: <topic>
@@ -48,12 +52,12 @@ Test in a browser, write a report and commit only that report. Don't fix code.
    ## Not tested
    ```
 
-6. **Commit** only the report.
-7. **Tear down** what you started, and nothing else. Close your tab.
+7. **Commit** only the report, on the branch in your brief.
+8. **Tear down** what you started, and nothing else. Close your tab.
 
    ```bash
-   .agents/skills/uat-tester/stack.sh down <name>
+   .agents/skills/uat-tester/stack.sh down <name>   # prints "Removed" only after checking
    ```
 
-8. **Report** the path, commit, pass/fail/not-tested counts, findings, and confirmation
+9. **Report** the path, commit, pass/fail/not-tested counts, findings, and confirmation
    that the stack is gone.

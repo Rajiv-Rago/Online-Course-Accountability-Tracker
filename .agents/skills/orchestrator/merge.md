@@ -19,8 +19,12 @@ after the user says yes to that pull request. Nobody pushes to `main` directly.
    people using the app, and anything that needs their attention. One yes covers the merge
    and the cleanup, and a yes may cover several pull requests. Don't ask again while the
    checks run. If new commits change what the user agreed to, tell them and ask again.
-6. Merge when every check has passed on the approved head; without CI, that means the
-   `AGENTS.md` checks. Confirm it on GitHub, update
-   the local `main`, then remove the worktree and the branch, here and on GitHub.
+6. Merge when every GitHub check has passed on the pull request's head. Without GitHub
+   checks, the reviewer's run of the `AGENTS.md` checks on the approved commit counts;
+   known failures listed there don't block. The head must be the approved commit, plus at
+   most the UAT report. You are woken by the tools' pull request watch, if there is one;
+   otherwise check when the user next writes.
+7. Confirm the merge on GitHub, update the local `main`, then remove the worktree and the
+   branch, here and on GitHub.
    A squash merge makes `git branch -d` refuse; use `-D` only once GitHub shows the pull
    request merged with that exact head.
