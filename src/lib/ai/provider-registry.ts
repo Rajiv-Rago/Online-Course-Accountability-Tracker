@@ -1,4 +1,4 @@
-import { createProviderRegistry } from 'ai';
+import { APICallError, createProviderRegistry, RetryError } from 'ai';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
@@ -73,6 +73,15 @@ function isProviderAvailable(provider: string): boolean {
 
 /** Check if an error is retryable (rate limit, server error, network). */
 function isRetryableError(err: unknown): boolean {
+  if (RetryError.isInstance(err)) return isRetryableError(err.lastError);
+
+  if (APICallError.isInstance(err)) {
+    const { statusCode, isRetryable } = err;
+    if (statusCode === undefined) return isRetryable;
+    return statusCode === 429 || (statusCode >= 500 && statusCode < 600);
+  }
+
+  if (err == null) return false;
   const status = (err as { status?: number }).status;
   const code = (err as { code?: string }).code;
   return status === 429 || (!!status && status >= 500) || code === 'ECONNREFUSED' || code === 'ETIMEDOUT';
