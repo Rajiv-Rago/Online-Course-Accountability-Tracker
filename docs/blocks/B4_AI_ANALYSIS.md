@@ -1257,11 +1257,10 @@ WeeklyReportPage (/analysis/weekly)
 |---|---|---|
 | GPT-4 returns invalid JSON | Strip markdown fences, clean trailing commas, retry parse. If still fails: retry API call with stricter prompt addendum ("IMPORTANT: respond with ONLY valid JSON, no markdown"). | Yes, up to 3 attempts |
 | GPT-4 returns valid JSON but fails Zod validation | Log the validation error and raw response. Apply defaults for missing fields where possible (e.g., empty arrays for insights). If critical fields missing (risk_score): retry. | Yes, 1 retry |
-| GPT-4 API returns 429 (rate limited) | Exponential backoff: wait 2s, 4s, 8s. Queue the request for retry. | Yes, up to 3 attempts |
-| GPT-4 API returns 500/503 | Skip this user, log error. Will be picked up in next daily run. | No immediate retry |
+| AI provider returns 429 (rate limited) or 5xx | Try the next configured provider if the provider call ends with one of these errors. | AI SDK retries up to twice per provider by default for errors it considers retryable. |
 | GPT-4 API timeout (>30s) | Abort request, log timeout. Retry once with truncated history (7 days instead of 14). | Yes, 1 retry with reduced data |
 | Token limit exceeded (>8k tokens in prompt) | Truncate session history from 14 days to 7 days. Remove notes from sessions. Retry. | Yes, automatic truncation and retry |
-| Network error (DNS, connection refused) | Log error, skip user. Alert if >10% of users fail (log for ops monitoring). | No |
+| AI provider network error (DNS, connection refused) | Try the next configured provider if the provider call ends with a retryable network error. | AI SDK retries up to twice per provider by default. |
 | No study data for a course | Skip analysis for that course (nothing to analyze). Log as info. | N/A |
 | No active users found | Return early with empty result. Not an error. | N/A |
 | Cron endpoint hit without valid secret | Return 401 immediately. Log unauthorized access attempt. | N/A |
