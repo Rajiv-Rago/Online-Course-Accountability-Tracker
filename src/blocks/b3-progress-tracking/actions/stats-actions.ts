@@ -15,8 +15,7 @@ async function getAuthUser() {
   return { supabase, userId: user.id };
 }
 
-async function getDailyStatsContext() {
-  const { supabase, userId } = await getAuthUser();
+async function getDailyStatsContext(supabase: Awaited<ReturnType<typeof createClient>>, userId: string) {
   const { data: profile, error } = await supabase
     .from('user_profiles')
     .select('timezone, daily_study_goal_mins')
@@ -24,8 +23,6 @@ async function getDailyStatsContext() {
     .single();
   if (error) throw new Error(error.message);
   return {
-    supabase,
-    userId,
     todayDate: studyDate(profile?.timezone),
     dailyGoalMinutes: profile?.daily_study_goal_mins ?? 60,
   };
@@ -59,7 +56,8 @@ export async function fetchStreakData(): Promise<
   ActionResult<{ dailyStats: DailyStat[]; freezeCount: number; dailyGoalMinutes: number; todayDate: string }>
 > {
   try {
-    const { supabase, userId, todayDate, dailyGoalMinutes } = await getDailyStatsContext();
+    const { supabase, userId } = await getAuthUser();
+    const { todayDate, dailyGoalMinutes } = await getDailyStatsContext(supabase, userId);
     const [stats, balance] = await Promise.all([
       supabase
         .from('daily_stats')
@@ -98,7 +96,8 @@ export async function fetchTodayStats(): Promise<
   ActionResult<{ today: DailyStat | null; dailyGoalMinutes: number; todayDate: string }>
 > {
   try {
-    const { supabase, userId, todayDate, dailyGoalMinutes } = await getDailyStatsContext();
+    const { supabase, userId } = await getAuthUser();
+    const { todayDate, dailyGoalMinutes } = await getDailyStatsContext(supabase, userId);
     const { data, error } = await supabase
       .from('daily_stats')
       .select('*')
