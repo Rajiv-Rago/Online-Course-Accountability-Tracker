@@ -16,7 +16,8 @@ import type { DailyStat } from '@/lib/types';
 const makeStat = (
   date: string,
   totalMinutes: number,
-  streakDay: boolean
+  streakDay: boolean,
+  frozen = false
 ): DailyStat => ({
   id: `stat-${date}`,
   user_id: 'user-1',
@@ -26,12 +27,13 @@ const makeStat = (
   modules_completed: 0,
   courses_studied: [],
   streak_day: streakDay,
+  frozen,
   created_at: `${date}T00:00:00Z`,
   updated_at: `${date}T00:00:00Z`,
 });
 
 describe('StreakCalendar', () => {
-  const today = new Date('2024-06-15');
+  const today = '2024-06-15';
 
   it('renders the legend labels', () => {
     render(<StreakCalendar dailyStats={[]} today={today} />);
@@ -75,8 +77,8 @@ describe('StreakCalendar', () => {
     expect(highCells.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('renders blue for freeze days (streak_day=true, minutes=0)', () => {
-    const stats = [makeStat('2024-06-14', 0, true)];
+  it('renders blue for frozen days with study minutes', () => {
+    const stats = [makeStat('2024-06-14', 5, true, true)];
     const { container } = render(<StreakCalendar dailyStats={stats} today={today} />);
     const freezeCells = container.querySelectorAll('.bg-blue-200');
     expect(freezeCells.length).toBeGreaterThanOrEqual(1);
@@ -104,7 +106,7 @@ describe('StreakCalendar', () => {
   });
 
   it('shows "Freeze day" in tooltip for freeze days', () => {
-    const stats = [makeStat('2024-06-14', 0, true)];
+    const stats = [makeStat('2024-06-14', 5, true, true)];
     render(<StreakCalendar dailyStats={stats} today={today} />);
     expect(screen.getByText('Freeze day')).toBeDefined();
   });

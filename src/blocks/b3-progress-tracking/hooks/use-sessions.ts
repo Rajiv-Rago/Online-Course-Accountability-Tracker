@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidateStudyStats } from '../lib/invalidate-study-stats';
+
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { StudySession } from '@/lib/types';
@@ -51,8 +53,7 @@ export function useSessionMutations() {
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['sessions'] });
-    queryClient.invalidateQueries({ queryKey: ['streak'] });
-    queryClient.invalidateQueries({ queryKey: ['daily-stats'] });
+    invalidateStudyStats(queryClient);
     queryClient.invalidateQueries({ queryKey: ['courses'] });
   };
 

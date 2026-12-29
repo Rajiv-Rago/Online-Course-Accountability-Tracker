@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import { subDays, format, startOfWeek, addDays } from 'date-fns';
+import { format, parseISO } from 'date-fns';
+import { shiftStudyDate, studyWeekStart } from '@/lib/study-day';
 import { cn } from '@/lib/utils';
 import type { DailyStat } from '@/lib/types';
 import {
@@ -13,14 +14,14 @@ import {
 
 interface StreakCalendarProps {
   dailyStats: DailyStat[];
-  today: Date;
+  today: string;
 }
 
 function getIntensity(
   minutes: number,
-  streakDay: boolean
+  frozen: boolean
 ): 'none' | 'freeze' | 'low' | 'medium' | 'high' {
-  if (streakDay && minutes === 0) return 'freeze';
+  if (frozen) return 'freeze';
   if (minutes === 0) return 'none';
   if (minutes < 15) return 'low';
   if (minutes < 60) return 'medium';
@@ -44,38 +45,35 @@ export function StreakCalendar({ dailyStats, today }: StreakCalendarProps) {
     }
 
     // Generate 90-day grid (13 weeks)
-    const startDate = subDays(today, 89);
-    const weekStart = startOfWeek(startDate, { weekStartsOn: 1 });
+    const startDate = shiftStudyDate(today, -89);
 
     const weeks: Array<
       Array<{
         date: Date;
         dateStr: string;
         minutes: number;
-        streakDay: boolean;
+        frozen: boolean;
         isToday: boolean;
         inRange: boolean;
       }>
     > = [];
 
-    let current = weekStart;
-    const todayStr = format(today, 'yyyy-MM-dd');
-    const startStr = format(startDate, 'yyyy-MM-dd');
+    let current = studyWeekStart(startDate);
 
     while (current <= today) {
       const week: typeof weeks[0] = [];
       for (let d = 0; d < 7; d++) {
-        const dateStr = format(current, 'yyyy-MM-dd');
+        const dateStr = current;
         const stat = statsMap.get(dateStr);
         week.push({
-          date: new Date(current),
+          date: parseISO(current),
           dateStr,
           minutes: stat?.total_minutes ?? 0,
-          streakDay: stat?.streak_day ?? false,
-          isToday: dateStr === todayStr,
-          inRange: dateStr >= startStr && dateStr <= todayStr,
+          frozen: stat?.frozen ?? false,
+          isToday: dateStr === today,
+          inRange: dateStr >= startDate && dateStr <= today,
         });
-        current = addDays(current, 1);
+        current = shiftStudyDate(current, 1);
       }
       weeks.push(week);
     }
@@ -113,7 +111,7 @@ export function StreakCalendar({ dailyStats, today }: StreakCalendarProps) {
                       <div key={day.dateStr} className="h-3 w-3 rounded-sm" />
                     );
                   }
-                  const intensity = getIntensity(day.minutes, day.streakDay);
+                  const intensity = getIntensity(day.minutes, day.frozen);
                   return (
                     <Tooltip key={day.dateStr}>
                       <TooltipTrigger asChild>
@@ -129,13 +127,9 @@ export function StreakCalendar({ dailyStats, today }: StreakCalendarProps) {
                         <p className="font-medium">
                           {format(day.date, 'MMM d, yyyy')}
                         </p>
-                        <p>
-                          {day.minutes > 0
-                            ? `${day.minutes} min`
-                            : day.streakDay
-                            ? 'Freeze day'
-                            : 'No study'}
-                        </p>
+                        {day.frozen && <p>Freeze day</p>}
+                        {day.minutes > 0 && <p>{day.minutes} min</p>}
+                        {!day.frozen && day.minutes === 0 && <p>No study</p>}
                       </TooltipContent>
                     </Tooltip>
                   );

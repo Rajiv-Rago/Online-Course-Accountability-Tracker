@@ -34,7 +34,7 @@ describe('Integration: B2/B3 -> B7 Achievement Wiring', () => {
 
 describe('Integration: B3 -> B7 Daily Stats Achievement Wiring', () => {
   it('upsertDailyStats calls checkAchievements("daily_stats_updated")', () => {
-    const statsActions = read('blocks/b3-progress-tracking/actions/stats-actions.ts');
+    const statsActions = read('blocks/b3-progress-tracking/lib/after-daily-stats-change.ts');
     expect(statsActions).toContain('checkAchievements');
     expect(statsActions).toContain("'daily_stats_updated'");
   });
@@ -49,8 +49,8 @@ describe('Integration: B4 -> B6 Risk Alert Notification', () => {
 });
 
 describe('Integration: B3 -> B6 Streak Warning', () => {
-  it('upsertDailyStats creates streak_warning notification when streak is at risk', () => {
-    const statsActions = read('blocks/b3-progress-tracking/actions/stats-actions.ts');
+  it('afterDailyStatsChange creates streak_warning notification when streak is at risk', () => {
+    const statsActions = read('blocks/b3-progress-tracking/lib/after-daily-stats-change.ts');
     expect(statsActions).toContain("'streak_warning'");
     expect(statsActions).toContain('sendToChannels');
   });
@@ -75,7 +75,7 @@ describe('Integration: B3 Daily Stats Cron', () => {
     expect(cronRoute).not.toContain('TODO');
     expect(cronRoute).not.toContain('not yet implemented');
     expect(cronRoute).toContain('daily_stats');
-    expect(cronRoute).toContain('upsert');
+    expect(cronRoute).toContain("rpc('refresh_local_daily_stats')");
   });
 });
 

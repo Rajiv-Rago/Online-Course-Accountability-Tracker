@@ -1,5 +1,7 @@
 'use server';
 
+import { calculateStreaks } from '@/lib/streak-calculator';
+import { studyDate } from '@/lib/study-day';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Achievement, ActionResult, AchievementType, LockedAchievement } from '@/lib/types';
@@ -18,7 +20,7 @@ import {
   checkExplorer,
   checkDedication,
   checkSocialButterfly,
-  calculateConsecutiveStreak,
+  countConsistentStudyDays,
   countNightSessions,
   countEarlySessions,
   calculateProgress,
@@ -44,6 +46,15 @@ export async function getAchievements(): Promise<ActionResult<AchievementsData>>
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) return { error: 'Unauthorized' };
 
+    const { data: profile, error: profileError } = await supabase
+      .from('user_profiles')
+      .select('timezone')
+      .eq('id', user.id)
+      .single();
+    if (profileError) return { error: profileError.message };
+    const timezone = profile?.timezone ?? 'UTC';
+    const today = studyDate(timezone);
+
     const [achievementsResult, sessionsResult, dailyStatsResult, coursesResult, buddiesResult] = await Promise.all([
       supabase
         .from('achievements')
@@ -56,6 +67,7 @@ export async function getAchievements(): Promise<ActionResult<AchievementsData>>
       supabase
         .from('daily_stats')
         .select('date, total_minutes, streak_day')
+        .lte('date', today)
         .order('date', { ascending: false }),
       supabase
         .from('courses')
@@ -68,23 +80,18 @@ export async function getAchievements(): Promise<ActionResult<AchievementsData>>
         .or(`requester_id.eq.${user.id},recipient_id.eq.${user.id}`),
     ]);
 
+    for (const result of [achievementsResult, sessionsResult, dailyStatsResult, coursesResult, buddiesResult]) {
+      if (result.error) return { error: result.error.message };
+    }
     const earned = (achievementsResult.data ?? []) as Achievement[];
     const earnedTypes = new Set(earned.map((a) => a.achievement_type));
-
-    // Get the user's timezone for time-based achievements
-    const { data: profile } = await supabase
-      .from('user_profiles')
-      .select('timezone')
-      .eq('id', user.id)
-      .single();
-    const timezone = profile?.timezone ?? 'UTC';
 
     // Calculate progress data
     const sessions = sessionsResult.data ?? [];
     const dailyStats = dailyStatsResult.data ?? [];
     const courses = coursesResult.data ?? [];
 
-    const consecutiveStreak = calculateConsecutiveStreak(dailyStats);
+    const consecutiveStreak = calculateStreaks(dailyStats, today).currentStreak;
     const nightSessionCount = countNightSessions(sessions, timezone);
     const earlySessionCount = countEarlySessions(sessions, timezone);
     const totalMinutes = dailyStats.reduce((sum, d) => sum + d.total_minutes, 0);
@@ -101,7 +108,7 @@ export async function getAchievements(): Promise<ActionResult<AchievementsData>>
         consecutiveStreak,
         nightSessionCount,
         earlySessionCount,
-        consistentDays: consecutiveStreak,
+        consistentDays: countConsistentStudyDays(dailyStats, today),
         distinctPlatforms,
         totalMinutes,
         acceptedBuddies,
@@ -141,9 +148,10 @@ export async function checkAchievements(
     if (candidates.length === 0) return { data: [] };
 
     // Get already-earned achievements
-    const { data: existing } = await supabase
+    const { data: existing, error: existingError } = await supabase
       .from('achievements')
       .select('achievement_type, course_id');
+    if (existingError) return { error: existingError.message };
     const earnedSet = new Set(
       (existing ?? []).map((a: { achievement_type: string; course_id: string | null }) =>
         `${a.achievement_type}:${a.course_id ?? 'null'}`
@@ -151,12 +159,14 @@ export async function checkAchievements(
     );
 
     // Get user profile for timezone
-    const { data: profile } = await supabase
+    const { data: profile, error: profileError } = await supabase
       .from('user_profiles')
       .select('timezone')
       .eq('id', user.id)
       .single();
+    if (profileError) return { error: profileError.message };
     const timezone = profile?.timezone ?? 'UTC';
+    const today = studyDate(timezone);
 
     // Fetch all data needed for evaluation
     const [sessionsResult, dailyStatsResult, coursesResult, buddiesResult] = await Promise.all([
@@ -167,6 +177,7 @@ export async function checkAchievements(
       supabase
         .from('daily_stats')
         .select('date, total_minutes, streak_day, session_count')
+        .lte('date', today)
         .order('date', { ascending: false }),
       supabase
         .from('courses')
@@ -178,12 +189,16 @@ export async function checkAchievements(
         .or(`requester_id.eq.${user.id},recipient_id.eq.${user.id}`),
     ]);
 
+    for (const result of [sessionsResult, dailyStatsResult, coursesResult, buddiesResult]) {
+      if (result.error) return { error: result.error.message };
+    }
+
     const sessions = sessionsResult.data ?? [];
     const dailyStats = dailyStatsResult.data ?? [];
     const courses = coursesResult.data ?? [];
     const acceptedBuddies = (buddiesResult.data ?? []).length;
 
-    const consecutiveStreak = calculateConsecutiveStreak(dailyStats);
+    const consecutiveStreak = calculateStreaks(dailyStats, today).currentStreak;
     const totalMinutes = dailyStats.reduce((sum, d) => sum + d.total_minutes, 0);
     const distinctPlatforms = new Set(courses.map((c) => c.platform).filter(Boolean)).size;
 
@@ -218,7 +233,7 @@ export async function checkAchievements(
           earned = !earnedSet.has(key('marathon', null)) && checkMarathon(sessions);
           break;
         case 'consistency_king':
-          earned = !earnedSet.has(key('consistency_king', null)) && checkConsistencyKing(dailyStats);
+          earned = !earnedSet.has(key('consistency_king', null)) && checkConsistencyKing(dailyStats, today);
           break;
         case 'explorer':
           earned = !earnedSet.has(key('explorer', null)) && checkExplorer(distinctPlatforms);

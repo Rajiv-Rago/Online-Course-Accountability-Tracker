@@ -1,3 +1,4 @@
+import { calculateStreaks } from '@/lib/streak-calculator';
 import type { AchievementType, Course, DailyStat, StudySession } from '@/lib/types';
 
 // =============================================================================
@@ -25,11 +26,22 @@ export function checkMarathon(sessions: Pick<StudySession, 'duration_minutes'>[]
   return sessions.some((s) => s.duration_minutes >= 180);
 }
 
-export function checkConsistencyKing(recentStats: Pick<DailyStat, 'total_minutes'>[]): boolean {
-  if (recentStats.length < 14) return false;
-  const last14 = recentStats.slice(0, 14);
+type StudyMinutes = Pick<DailyStat, 'date' | 'total_minutes'>;
+
+export function countConsistentStudyDays(stats: StudyMinutes[], today: string): number {
+  return calculateStreaks(
+    stats.map((day) => ({ date: day.date, streak_day: day.total_minutes > 0 })),
+    today
+  ).currentStreak;
+}
+
+export function checkConsistencyKing(recentStats: StudyMinutes[], today: string): boolean {
+  if (countConsistentStudyDays(recentStats, today) < 14) return false;
+  const last14 = recentStats
+    .filter((day) => day.date <= today && day.total_minutes > 0)
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 14);
   const mean = last14.reduce((sum, d) => sum + d.total_minutes, 0) / 14;
-  if (mean === 0) return false;
   const variance = last14.reduce((sum, d) => sum + Math.pow(d.total_minutes - mean, 2), 0) / 14;
   const stddev = Math.sqrt(variance);
   return stddev / mean < 0.10;
@@ -107,24 +119,6 @@ export function calculateProgress(
     default:
       return { current: 0, target: 1 };
   }
-}
-
-/**
- * Calculate current streak from daily_stats rows (ordered date desc).
- * Counts consecutive rows where streak_day = true from the most recent date.
- */
-export function calculateConsecutiveStreak(
-  dailyStats: Pick<DailyStat, 'date' | 'streak_day'>[]
-): number {
-  let streak = 0;
-  for (const stat of dailyStats) {
-    if (stat.streak_day) {
-      streak++;
-    } else {
-      break;
-    }
-  }
-  return streak;
 }
 
 /**

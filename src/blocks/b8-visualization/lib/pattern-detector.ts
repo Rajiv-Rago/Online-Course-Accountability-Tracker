@@ -22,7 +22,7 @@ function detectBestStudyDay(sessions: StudySession[]): PatternInsight | null {
   const dayCounts = new Array(7).fill(0);
 
   for (const s of sessions) {
-    const dow = getDay(parseISO(s.started_at));
+    const dow = getDay(parseISO(s.study_date));
     dayMinutes[dow] += s.duration_minutes;
     dayCounts[dow]++;
   }
@@ -97,7 +97,7 @@ function detectOptimalSessionLength(sessions: StudySession[]): PatternInsight | 
   // Group sessions by date
   const sessionsByDate = new Map<string, StudySession[]>();
   for (const s of sessions) {
-    const d = s.started_at.split('T')[0];
+    const d = s.study_date;
     if (!sessionsByDate.has(d)) sessionsByDate.set(d, []);
     sessionsByDate.get(d)!.push(s);
   }
@@ -191,7 +191,7 @@ function detectMorningVsEvening(sessions: StudySession[]): PatternInsight | null
 function detectStreakMomentum(sessions: StudySession[]): PatternInsight | null {
   const sessionsByDate = new Map<string, boolean>();
   for (const s of sessions) {
-    sessionsByDate.set(s.started_at.split('T')[0], true);
+    sessionsByDate.set(s.study_date, true);
   }
 
   const dates = Array.from(sessionsByDate.keys()).sort();
@@ -261,7 +261,7 @@ function detectWeekendVsWeekday(sessions: StudySession[]): PatternInsight | null
 
   const dateMap = new Map<string, number>();
   for (const s of sessions) {
-    const d = s.started_at.split('T')[0];
+    const d = s.study_date;
     dateMap.set(d, (dateMap.get(d) ?? 0) + s.duration_minutes);
   }
 
@@ -308,7 +308,7 @@ function detectCourseSwitchingCost(sessions: StudySession[]): PatternInsight | n
   // Group sessions by date
   const sessionsByDate = new Map<string, StudySession[]>();
   for (const s of sessions) {
-    const d = s.started_at.split('T')[0];
+    const d = s.study_date;
     if (!sessionsByDate.has(d)) sessionsByDate.set(d, []);
     sessionsByDate.get(d)!.push(s);
   }
@@ -361,7 +361,7 @@ function detectCourseSwitchingCost(sessions: StudySession[]): PatternInsight | n
 function detectFrequencyPreference(sessions: StudySession[]): PatternInsight | null {
   const sessionsByDate = new Map<string, StudySession[]>();
   for (const s of sessions) {
-    const d = s.started_at.split('T')[0];
+    const d = s.study_date;
     if (!sessionsByDate.has(d)) sessionsByDate.set(d, []);
     sessionsByDate.get(d)!.push(s);
   }
@@ -418,7 +418,7 @@ export function detectPatterns(sessions: StudySession[]): PatternInsight[] {
   // Need at least 14 days of data and 10 sessions
   if (sessions.length < 10) return [];
 
-  const dates = new Set(sessions.map((s) => s.started_at.split('T')[0]));
+  const dates = new Set(sessions.map((s) => s.study_date));
   if (dates.size < 14) return [];
 
   const detectors = [

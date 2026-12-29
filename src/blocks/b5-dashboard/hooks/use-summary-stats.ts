@@ -18,8 +18,8 @@ export function useSummaryStats(
 ): SummaryStatsData {
   return useMemo(() => {
     const streak = calculateStreak(dailyStats, timezone);
-    const hoursThisWeek = calculateWeeklyHours(dailyStats);
-    const hoursPrevWeek = calculatePreviousWeekHours(dailyStats);
+    const hoursThisWeek = calculateWeeklyHours(dailyStats, timezone);
+    const hoursPrevWeek = calculatePreviousWeekHours(dailyStats, timezone);
     const activeCourseCount = courses.filter(
       (c) => c.status === 'in_progress'
     ).length;

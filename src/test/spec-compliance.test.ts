@@ -340,7 +340,6 @@ describe('B3: Progress Tracking', () => {
 
   it('has daily stats + streak management', () => {
     const c = read('blocks/b3-progress-tracking/actions/stats-actions.ts');
-    expect(c).toContain('upsertDailyStats');
     expect(c).toContain('fetchDailyStats');
     expect(c).toContain('fetchStreakData');
     expect(c).toContain('applyStreakFreeze');
@@ -348,7 +347,7 @@ describe('B3: Progress Tracking', () => {
   });
 
   it('has streak calculator with threshold', () => {
-    const c = read('blocks/b3-progress-tracking/lib/streak-calculator.ts');
+    const c = read('lib/streak-calculator.ts');
     expect(c).toContain('STREAK_THRESHOLD_MINUTES');
     expect(c).toContain('calculateStreaks');
   });
@@ -585,8 +584,8 @@ describe('Cross-Block Integration Wiring', () => {
     expect(c).toContain('checkAchievements');
   });
 
-  it('stats-actions → checkAchievements after daily stats update', () => {
-    const c = read('blocks/b3-progress-tracking/actions/stats-actions.ts');
+  it('checks achievements after daily stats change', () => {
+    const c = read('blocks/b3-progress-tracking/lib/after-daily-stats-change.ts');
     expect(c).toContain('checkAchievements');
   });
 
@@ -596,8 +595,8 @@ describe('Cross-Block Integration Wiring', () => {
     expect(c).toContain('sendToChannels');
   });
 
-  it('stats-actions → streak_warning notification', () => {
-    const c = read('blocks/b3-progress-tracking/actions/stats-actions.ts');
+  it('stats changes send a streak warning notification', () => {
+    const c = read('blocks/b3-progress-tracking/lib/after-daily-stats-change.ts');
     expect(c).toContain("'streak_warning'");
     expect(c).toContain('sendToChannels');
   });

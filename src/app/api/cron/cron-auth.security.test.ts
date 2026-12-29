@@ -90,33 +90,32 @@ describe('send-reminders cron auth', () => {
 });
 
 describe('daily-stats cron auth', () => {
-  it('rejects missing authorization', async () => {
+  it.each([
+    {},
+    { authorization: 'Bearer wrong-secret' },
+  ])('rejects unauthorized requests without calling the RPC', async (headers) => {
+    const { setMockAdminClient } = await import('@/test/helpers/auth');
+    const mockClient = await setMockAdminClient();
+
     const { GET } = await import('./daily-stats/route');
-    const response = await GET(makeRequest());
+    const response = await GET(makeRequest(headers.authorization ? { authorization: headers.authorization } : {}));
     expect(response.status).toBe(401);
+    expect(mockClient.rpc).not.toHaveBeenCalled();
   });
 
-  it('accepts correct secret and returns success', async () => {
-    // Mock the admin client since the route now queries Supabase
-    const { createAdminClient } = await import('@/lib/supabase/admin');
-    const chainResult = { data: [], error: null };
-    const chain = {
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      gte: vi.fn().mockReturnThis(),
-      lte: vi.fn().mockReturnThis(),
-      not: vi.fn().mockReturnThis(),
-      upsert: vi.fn().mockReturnThis(),
-      single: vi.fn().mockReturnThis(),
-      then: (resolve: (v: unknown) => void) => resolve(chainResult),
-    };
-    const mockClient = { from: vi.fn().mockReturnValue(chain) };
-    vi.mocked(createAdminClient).mockReturnValue(mockClient as unknown as ReturnType<typeof createAdminClient>);
+  it('accepts the correct secret and refreshes local stats', async () => {
+    const { setMockAdminClient } = await import('@/test/helpers/auth');
+    const mockClient = await setMockAdminClient();
+    mockClient.rpc.mockResolvedValueOnce({ data: 2, error: null });
 
     const { GET } = await import('./daily-stats/route');
     const response = await GET(makeRequest({ authorization: 'Bearer test-cron-secret' }));
     expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.message).toContain('Daily stats aggregation complete');
+    expect(await response.json()).toEqual({
+      message: 'Daily stats aggregation complete',
+      usersProcessed: 2,
+      errors: 0,
+    });
+    expect(mockClient.rpc).toHaveBeenCalledExactlyOnceWith('refresh_local_daily_stats');
   });
 });

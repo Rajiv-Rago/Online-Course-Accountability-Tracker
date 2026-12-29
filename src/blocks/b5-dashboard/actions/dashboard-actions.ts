@@ -1,5 +1,7 @@
 'use server';
 
+import { STREAK_HISTORY_DAYS } from '@/lib/streak-calculator';
+import { shiftStudyDate, studyDate } from '@/lib/study-day';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type {
@@ -35,10 +37,15 @@ export async function getDashboardData(): Promise<ActionResult<DashboardRawData>
     if (authError || !user) return { error: 'Unauthorized' };
 
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    const sixtyDaysAgo = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
+    const profileResult = await supabase
+      .from('user_profiles')
+      .select('display_name, avatar_url, timezone, daily_study_goal_mins, preferred_days')
+      .eq('id', user.id)
+      .single();
+    if (profileResult.error) return { error: profileResult.error.message };
+    const today = studyDate(profileResult.data?.timezone);
 
     const [
-      profileResult,
       coursesResult,
       sessionsResult,
       dailyStatsResult,
@@ -48,11 +55,6 @@ export async function getDashboardData(): Promise<ActionResult<DashboardRawData>
       achievementsResult,
       buddiesResult,
     ] = await Promise.all([
-      supabase
-        .from('user_profiles')
-        .select('display_name, avatar_url, timezone, daily_study_goal_mins, preferred_days')
-        .eq('id', user.id)
-        .single(),
       supabase
         .from('courses')
         .select('*')
@@ -67,7 +69,9 @@ export async function getDashboardData(): Promise<ActionResult<DashboardRawData>
       supabase
         .from('daily_stats')
         .select('*')
-        .gte('date', sixtyDaysAgo.split('T')[0])
+        .eq('user_id', user.id)
+        .gte('date', shiftStudyDate(today, -STREAK_HISTORY_DAYS))
+        .lte('date', today)
         .order('date', { ascending: false }),
       supabase
         .from('ai_analyses')
@@ -97,9 +101,9 @@ export async function getDashboardData(): Promise<ActionResult<DashboardRawData>
         .or(`requester_id.eq.${user.id},recipient_id.eq.${user.id}`),
     ]);
 
-    if (profileResult.error) return { error: profileResult.error.message };
-    if (coursesResult.error) return { error: coursesResult.error.message };
-    if (dailyStatsResult.error) return { error: dailyStatsResult.error.message };
+    for (const result of [coursesResult, sessionsResult, dailyStatsResult, analysesResult, weeklyReportResult, notificationsResult, achievementsResult, buddiesResult]) {
+      if (result.error) return { error: result.error.message };
+    }
 
     return {
       data: {

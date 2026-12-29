@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidateStudyStats } from '../lib/invalidate-study-stats';
+
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -50,8 +52,7 @@ export function StudyTimer() {
           `Session saved: ${session.duration_minutes} minutes`
         );
         queryClient.invalidateQueries({ queryKey: ['sessions'] });
-        queryClient.invalidateQueries({ queryKey: ['streak'] });
-        queryClient.invalidateQueries({ queryKey: ['daily-stats'] });
+        invalidateStudyStats(queryClient);
       }
       setModulesCompleted(0);
       setNotes('');

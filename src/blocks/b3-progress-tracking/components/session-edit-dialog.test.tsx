@@ -8,6 +8,7 @@ const mockSession = {
   user_id: 'user-1',
   course_id: 'course-1',
   started_at: '2024-06-15T10:00:00Z',
+  study_date: '2024-06-15',
   ended_at: '2024-06-15T10:30:00Z',
   duration_minutes: 30,
   modules_completed: 2,

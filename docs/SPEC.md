@@ -556,7 +556,7 @@ streaks {
 
 **Submission Flow:**
 1. Validate all fields.
-2. Create `study_sessions` record with `method = 'manual'`. Set `started_at` to the selected date at midnight in user's timezone, `ended_at` to started_at + duration, `duration_minutes` to entered duration.
+2. Create `study_sessions` record with `method = 'manual'`. Store the selected date as `study_date` and the entered duration as `duration_minutes`.
 3. Update `courses.logged_hours` += duration.
 4. Update `courses.completed_modules` += modules completed.
 5. Upsert `daily_stats` for the date (increment totals).
@@ -685,40 +685,19 @@ course_syncs {
 
 ### 4.6 Daily Stats Aggregation
 
-Daily stats are computed in two ways:
-1. **Real-time:** Upserted on every session create/update/delete.
-2. **Nightly reconciliation:** A Vercel cron job runs at 1:00 AM UTC daily, recomputes all daily stats for the previous day by querying `study_sessions` directly. This catches any inconsistencies.
-
-**Aggregation per (user_id, course_id, date):**
-- `total_minutes`: SUM of `duration_minutes` from all sessions that day for that course.
-- `sessions_count`: COUNT of sessions.
-- `modules_completed`: SUM of `modules_completed`.
-
-**Global daily stats (course_id = NULL):**
-- Aggregated across all courses for the user for that date.
+Completed sessions are grouped by the stored `study_date` to calculate daily minutes, sessions, modules and courses studied. The session trigger refreshes a day when its sessions change. The daily cron runs at 11:59 PM UTC and refreshes each user's current local day. Migration 00005 preserves earlier dates and totals.
 
 ### 4.7 Streak Tracking
 
-**Definition:** A streak is the count of consecutive calendar days (in the user's timezone) where at least one study session with `duration_minutes > 0` was logged.
+A streak counts consecutive calendar days with at least 15 completed study minutes or a freeze. New timer sessions use the date on which they started in the user's profile time zone. Manual sessions use the selected date. Earlier sessions retain their recorded UTC date.
 
-**Calculation:**
-- On every session log, recalculate the user's global streak and the per-course streak.
-- Compare `last_study_date` with today:
-  - Same day: no change.
-  - Yesterday: increment `current_streak` by 1.
-  - 2+ days ago: reset `current_streak` to 1 (unless a streak freeze is used).
-- Update `longest_streak` if `current_streak > longest_streak`.
+The current streak ends today if today qualifies and yesterday otherwise. A missing or non-qualifying day ends the streak, with up to 365 consecutive days counted across the dashboard, progress, social and AI views.
 
-**Streak Freezes:**
-- Each user starts with 1 streak freeze per month (awarded on the 1st of each month, does not stack beyond 2 max).
-- A streak freeze automatically activates if the user misses exactly 1 day and has a freeze available.
-- On the missed day's evening (8 PM user timezone), a notification is sent: "Your streak was saved by a streak freeze! You have X freezes remaining."
-- If the user misses 2+ consecutive days, the streak resets regardless of freezes.
+**Streak Freezes**
 
-**Streak Display:**
-- Dashboard shows global streak with a flame icon. Number is large and prominent.
-- Per-course streaks shown on course cards.
-- Streak milestones (7, 14, 30, 60, 100, 365 days) trigger achievements.
+- Everyone starts with one freeze. One is added at the start of each local calendar month, with a maximum balance of two.
+- Use the existing button to freeze local yesterday when it missed the threshold and the day before already counts toward the streak.
+- The freeze and deduction happen in one transaction. Recalculating the day preserves the freeze and all recorded study minutes.
 
 ---
 
@@ -2072,8 +2051,7 @@ CREATE INDEX idx_streaks_user ON streaks(user_id, course_id);
 ### Cron (internal, secured with CRON_SECRET)
 - `POST /api/cron/ai-analysis` - Run daily AI analysis
 - `POST /api/cron/weekly-report` - Generate weekly reports
-- `POST /api/cron/daily-stats-reconcile` - Reconcile daily stats
-- `POST /api/cron/streak-freeze` - Process streak freezes
+- `GET /api/cron/daily-stats` - Reconcile current local study days
 - `POST /api/cron/reminders` - Process due reminders
 - `POST /api/cron/account-cleanup` - Hard delete expired accounts
 

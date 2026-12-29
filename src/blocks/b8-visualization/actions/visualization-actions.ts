@@ -1,5 +1,7 @@
 'use server';
 
+import { studyDate } from '@/lib/study-day';
+import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import type { ActionResult, HeatmapDay, Course, StudySession } from '@/lib/types';
 
@@ -7,7 +9,7 @@ import type { ActionResult, HeatmapDay, Course, StudySession } from '@/lib/types
 
 export interface ProgressTimelineRow {
   course_id: string;
-  started_at: string;
+  study_date: string;
   duration_minutes: number;
   modules_completed: number;
 }
@@ -33,7 +35,7 @@ export interface CourseOption {
 }
 
 export interface ForecastRawData {
-  sessions: { started_at: string; duration_minutes: number }[];
+  sessions: { study_date: string; duration_minutes: number }[];
   course: Pick<Course, 'total_hours' | 'completed_hours' | 'target_completion_date' | 'title'>;
 }
 
@@ -45,32 +47,30 @@ export interface StudyHoursRawData {
 // ----- Actions -----
 
 export async function getHeatmapData(input: {
-  year: number;
-}): Promise<ActionResult<HeatmapDay[]>> {
+  year?: number;
+}): Promise<ActionResult<{ days: HeatmapDay[]; year: number; today: string }>> {
   try {
     const supabase = await createClient();
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) return { error: 'Unauthorized' };
 
-    const startDate = `${input.year}-01-01`;
-    const endDate = `${input.year}-12-31`;
+    const requestedYear = z.number().int().min(1000).max(9999).optional().parse(input.year);
+    const { data: profile, error: profileError } = await supabase
+      .from('user_profiles').select('timezone').eq('id', user.id).single();
+    if (profileError) return { error: profileError.message };
+    const today = studyDate(profile?.timezone);
+    const year = requestedYear ?? Number(today.slice(0, 4));
 
     const { data, error } = await supabase
       .from('daily_stats')
-      .select('date, total_minutes, session_count')
-      .gte('date', startDate)
-      .lte('date', endDate)
+      .select('date, total_minutes, session_count, streak_day')
+      .eq('user_id', user.id)
+      .gte('date', `${year}-01-01`)
+      .lte('date', `${year}-12-31`)
       .order('date', { ascending: true });
 
     if (error) return { error: error.message };
-
-    return {
-      data: (data ?? []).map((d) => ({
-        date: d.date,
-        total_minutes: d.total_minutes,
-        session_count: d.session_count,
-      })),
-    };
+    return { data: { days: data ?? [], year, today } };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -88,10 +88,11 @@ export async function getProgressTimeline(input: {
 
     let sessionsQuery = supabase
       .from('study_sessions')
-      .select('course_id, started_at, duration_minutes, modules_completed')
+      .select('course_id, study_date, duration_minutes, modules_completed')
+      .not('ended_at', 'is', null)
       .gte('started_at', input.startDate)
       .lte('started_at', input.endDate)
-      .order('started_at', { ascending: true });
+      .order('study_date', { ascending: true });
 
     if (input.courseIds.length > 0) {
       sessionsQuery = sessionsQuery.in('course_id', input.courseIds);
@@ -138,7 +139,8 @@ export async function getStudyHoursData(input: {
 
     let sessionsQuery = supabase
       .from('study_sessions')
-      .select('id, course_id, started_at, duration_minutes, modules_completed, session_type, notes, created_at')
+      .select('id, user_id, course_id, started_at, study_date, ended_at, duration_minutes, modules_completed, session_type, notes, created_at')
+      .not('ended_at', 'is', null)
       .gte('started_at', input.startDate)
       .lte('started_at', input.endDate)
       .order('started_at', { ascending: true });
@@ -157,6 +159,7 @@ export async function getStudyHoursData(input: {
     ]);
 
     if (sessionsResult.error) return { error: sessionsResult.error.message };
+    if (profileResult.error) return { error: profileResult.error.message };
 
     return {
       data: {
@@ -182,7 +185,8 @@ export async function getForecastData(input: {
     const [sessionsResult, courseResult] = await Promise.all([
       supabase
         .from('study_sessions')
-        .select('started_at, duration_minutes')
+        .select('study_date, duration_minutes')
+        .not('ended_at', 'is', null)
         .eq('course_id', input.courseId)
         .gte('started_at', thirtyDaysAgo)
         .order('started_at', { ascending: true }),
@@ -270,24 +274,20 @@ export async function getSessionDistribution(input: {
 
 export async function getSessionsForDay(input: {
   date: string;
-  tzOffsetMinutes?: number;
 }): Promise<ActionResult<DaySessionRow[]>> {
   try {
     const supabase = await createClient();
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) return { error: 'Unauthorized' };
 
-    const offset = input.tzOffsetMinutes ?? 0;
-    const baseStart = new Date(`${input.date}T00:00:00Z`);
-    const startOfDay = new Date(baseStart.getTime() + offset * 60 * 1000).toISOString();
-    const baseEnd = new Date(`${input.date}T23:59:59.999Z`);
-    const endOfDay = new Date(baseEnd.getTime() + offset * 60 * 1000).toISOString();
+    const date = z.string().date().parse(input.date);
 
     const { data, error } = await supabase
       .from('study_sessions')
       .select('id, course_id, started_at, duration_minutes, courses(title)')
-      .gte('started_at', startOfDay)
-      .lte('started_at', endOfDay)
+      .eq('user_id', user.id)
+      .eq('study_date', date)
+      .not('ended_at', 'is', null)
       .order('started_at', { ascending: true });
 
     if (error) return { error: error.message };
@@ -318,7 +318,8 @@ export async function getPatternSessionData(input: {
 
     let query = supabase
       .from('study_sessions')
-      .select('id, course_id, started_at, duration_minutes, modules_completed, session_type, notes, created_at')
+      .select('id, user_id, course_id, started_at, study_date, ended_at, duration_minutes, modules_completed, session_type, notes, created_at')
+      .not('ended_at', 'is', null)
       .gte('started_at', input.startDate)
       .lte('started_at', input.endDate)
       .order('started_at', { ascending: true });

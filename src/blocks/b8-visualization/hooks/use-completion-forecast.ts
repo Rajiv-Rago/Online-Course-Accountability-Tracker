@@ -2,7 +2,6 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
-import { format, parseISO, differenceInDays } from 'date-fns';
 import { getForecastData } from '../actions/visualization-actions';
 import { calculateForecast, type ForecastResult } from '../lib/forecast-calculator';
 
@@ -28,7 +27,7 @@ export function useCompletionForecast(courseId: string | null) {
     // Build daily cumulative hours
     const dailyMap = new Map<string, number>();
     for (const s of sessions) {
-      const dateStr = format(parseISO(s.started_at), 'yyyy-MM-dd');
+      const dateStr = s.study_date;
       dailyMap.set(dateStr, (dailyMap.get(dateStr) ?? 0) + s.duration_minutes / 60);
     }
 

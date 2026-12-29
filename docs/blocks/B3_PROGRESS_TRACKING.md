@@ -16,8 +16,9 @@ Block B3 is the core data-entry and stats engine for the Course Accountability T
 |---|---|---|
 | **Owns** | `study_sessions` | Individual study session records (manual or timer-created) |
 | **Owns** | `daily_stats` | Pre-aggregated per-user per-date statistics |
+| **Owns** | `streak_freeze_balances` | Monthly freeze balance, writable through the authenticated spending function |
 | **Reads** | `courses` | Display course title, platform, module counts in session forms and lists |
-| **Reads** | `user_profiles` | Read `streak_freeze_count` for freeze feature; read `daily_study_goal_minutes` for goal comparison |
+| **Reads** | `user_profiles` | Read `timezone` and `daily_study_goal_mins` |
 
 ### `study_sessions` Table Schema
 
@@ -27,6 +28,7 @@ CREATE TABLE study_sessions (
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
   started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  study_date DATE NOT NULL,
   ended_at TIMESTAMPTZ,  -- NULL while timer is active
   duration_minutes INTEGER NOT NULL DEFAULT 0,
   session_type TEXT NOT NULL CHECK (session_type IN ('manual', 'timer')) DEFAULT 'manual',
@@ -60,7 +62,9 @@ CREATE TABLE daily_stats (
   session_count INTEGER NOT NULL DEFAULT 0,
   modules_completed INTEGER NOT NULL DEFAULT 0,
   courses_studied UUID[] NOT NULL DEFAULT '{}',
-  streak_day BOOLEAN NOT NULL DEFAULT false,  -- true if total_minutes >= threshold
+  streak_day BOOLEAN DEFAULT false,
+  frozen BOOLEAN NOT NULL DEFAULT false,
+  legacy_rollup BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE(user_id, date)
@@ -321,7 +325,7 @@ Mini heatmap calendar showing study activity.
 
 **Props**:
 - `dailyStats: DailyStat[]` - Last 90 days of daily stats
-- `today: Date`
+- `today: string` (local calendar date)
 
 **Rendering**:
 - 7-column grid (Mon-Sun), scrollable 90-day window
@@ -331,7 +335,7 @@ Mini heatmap calendar showing study activity.
   - 15-59 minutes: medium green
   - 60+ minutes: dark green
 - Today highlighted with border
-- Streak freeze days marked with snowflake overlay
+- Frozen days are blue, including when they have study minutes
 
 ---
 
@@ -340,16 +344,13 @@ Mini heatmap calendar showing study activity.
 Button to apply a streak freeze.
 
 **Props**:
-- `freezeCount: number` - Remaining freezes from `user_profiles`
+- `freezeCount: number` - Effective balance from `get_streak_freeze_balance()`
 - `onFreeze: () => void`
 
 **Behavior**:
 - Disabled if `freezeCount <= 0`
 - On click: shows confirmation dialog ("Use 1 streak freeze? You have X remaining.")
-- On confirm: calls server action that:
-  1. Inserts a `daily_stats` row for yesterday with `streak_day = true` and `total_minutes = 0`
-  2. Decrements `streak_freeze_count` in `user_profiles`
-- Displays remaining freeze count
+- On confirm, `applyStreakFreeze()` attempts to freeze local yesterday and returns the updated balance or the reason it was refused.
 
 ---
 
@@ -364,7 +365,7 @@ Today's statistics summary.
   1. Total study time today (formatted as hours and minutes)
   2. Number of sessions today
   3. Modules completed today
-- Progress bar showing progress toward daily goal (from `user_profiles.daily_study_goal_minutes`)
+- Progress bar showing progress toward daily goal (from `user_profiles.daily_study_goal_mins`)
 - Color: green if goal met, yellow if >50%, gray if <50%
 
 ---
@@ -531,9 +532,9 @@ function useStreak(): {
 ```
 
 **Implementation**:
-- Fetches last 365 days of `daily_stats` where `streak_day = true`
-- Fetches `streak_freeze_count` from `user_profiles`
-- Passes data to `streakCalculator` pure function
+- Fetches today and the preceding 365 date labels from `daily_stats` in the profile time zone
+- Reads the effective balance using `get_streak_freeze_balance()`
+- Passes both dates and stats to the shared streak calculator
 - React Query with stale time: 60 seconds
 
 ---
@@ -557,8 +558,8 @@ function useDailyStats(): {
 ```
 
 **Implementation**:
-- Fetches `daily_stats` for current week (Mon-Sun) and previous week
-- Fetches `daily_study_goal_minutes` from `user_profiles`
+- Fetches `daily_stats` for the profile’s current week (Mon-Sun) and previous week
+- Fetches `daily_study_goal_mins` from `user_profiles`
 - Calculates `goalProgress` as `today.total_minutes / dailyGoalMinutes`
 - React Query with stale time: 30 seconds
 
@@ -575,7 +576,7 @@ function useDailyStats(): {
 async function createSession(data: CreateSessionInput): Promise<StudySession>
 // - Validates input with Zod
 // - Inserts into study_sessions with session_type='manual'
-// - Calls upsertDailyStats for the session date
+// - The session trigger refreshes the aggregate for the stored study_date
 // - Returns created session
 
 // Update an existing session
@@ -621,7 +622,7 @@ async function finalizeTimerSession(
 ): Promise<StudySession>
 // - Sets ended_at = now()
 // - Sets final duration_minutes, notes, modules_completed
-// - Calls upsertDailyStats for the session date
+// - The session trigger refreshes the aggregate for the stored study_date
 // - Returns finalized session
 
 // Recover orphaned timer session (browser crashed)
@@ -636,22 +637,12 @@ async function recoverTimerSession(sessionId: string): Promise<StudySession | nu
 ```typescript
 'use server'
 
-// Upsert daily stats for a given date (called after session CRUD)
-async function upsertDailyStats(userId: string, date: Date): Promise<DailyStat>
-// - Aggregates all study_sessions for user + date
-// - Calculates total_minutes, session_count, modules_completed, courses_studied
-// - Sets streak_day = total_minutes >= STREAK_THRESHOLD (15 min)
-// - Upserts into daily_stats (INSERT ON CONFLICT UPDATE)
+// Date arguments and returned day labels use YYYY-MM-DD.
+async function fetchDailyStats(startDate: string, endDate: string): Promise<ActionResult<DailyStat[]>>
+async function fetchTodayStats(): Promise<ActionResult<{ today: DailyStat | null; dailyGoalMinutes: number; todayDate: string }>>
 
-// Fetch daily stats for a date range
-async function fetchDailyStats(startDate: Date, endDate: Date): Promise<DailyStat[]>
-
-// Apply a streak freeze
-async function applyStreakFreeze(date: Date): Promise<{ success: boolean; remainingFreezes: number }>
-// - Checks user_profiles.streak_freeze_count > 0
-// - Inserts/updates daily_stats for the target date with streak_day = true
-// - Decrements streak_freeze_count in user_profiles
-// - Returns success status and remaining count
+// The database derives the caller and local yesterday.
+async function applyStreakFreeze(): Promise<ActionResult<{ remainingFreezes: number }>>
 ```
 
 ---
@@ -681,7 +672,7 @@ export type CreateSessionInput = z.infer<typeof createSessionSchema>;
 export type UpdateSessionInput = z.infer<typeof updateSessionSchema>;
 ```
 
-### `streak-calculator.ts`
+### `src/lib/streak-calculator.ts`
 
 ```typescript
 const STREAK_THRESHOLD_MINUTES = 15;
@@ -698,14 +689,14 @@ interface StreakResult {
  * computes current streak and longest streak.
  *
  * Rules:
- * - A "study day" has streak_day = true (total_minutes >= threshold)
+ * - A streak day has streak_day = true (total_minutes >= 15 or frozen)
  * - Current streak: consecutive study days ending at today or yesterday
  * - If today has no study yet, streak still counts if yesterday was a study day
- * - Freeze days (streak_day = true, total_minutes = 0) count as valid streak days
+ * - Frozen days count toward the streak at any minute total
  */
 export function calculateStreaks(
-  dailyStats: Array<{ date: string; streak_day: boolean; total_minutes: number }>,
-  today: Date
+  dailyStats: ReadonlyArray<{ date: string; streak_day: boolean }>,
+  today: string
 ): StreakResult;
 ```
 
@@ -823,52 +814,15 @@ Input: daily_stats[] sorted by date DESC, today's date
 
 ### Streak Freeze Logic
 
-```
-When user applies a freeze for date D:
-1. Verify D is yesterday (can only freeze the most recent missed day)
-2. Verify user_profiles.streak_freeze_count > 0
-3. UPSERT daily_stats SET streak_day = true, total_minutes = 0 WHERE date = D
-4. UPDATE user_profiles SET streak_freeze_count = streak_freeze_count - 1
-5. Invalidate streak cache on client
-```
+Existing and new users start with one freeze. The effective balance adds one per elapsed local calendar month, up to two. The spend function identifies the caller with `auth.uid()` and locks that caller’s balance. A successful spend marks local yesterday `frozen` and `streak_day` without changing study totals. It requires an available freeze, a missed yesterday, and a qualifying day before yesterday.
 
 ---
 
-## Daily Stats Aggregation (Detailed)
+## Daily Stats Aggregation
 
-### Trigger Points
+A completed session contributes to the `study_date` stored at insertion. Timers use the profile time zone at their start instant, with UTC as the fallback for invalid time zones. Manual sessions store the picked date. A profile time zone change leaves stored dates in place. Migration 00005 gives existing sessions their UTC dates and preserves existing aggregate rows.
 
-Daily stats are recalculated whenever:
-1. A session is **created** (manual or timer finalized)
-2. A session is **updated** (duration or modules changed)
-3. A session is **deleted**
-4. A streak freeze is **applied**
-
-### Aggregation Query
-
-```sql
--- Upsert daily_stats for a specific user and date
-INSERT INTO daily_stats (user_id, date, total_minutes, session_count, modules_completed, courses_studied, streak_day)
-SELECT
-  :user_id,
-  :date,
-  COALESCE(SUM(duration_minutes), 0),
-  COUNT(*),
-  COALESCE(SUM(modules_completed), 0),
-  ARRAY_AGG(DISTINCT course_id) FILTER (WHERE course_id IS NOT NULL),
-  COALESCE(SUM(duration_minutes), 0) >= 15
-FROM study_sessions
-WHERE user_id = :user_id
-  AND DATE(started_at AT TIME ZONE 'UTC') = :date
-  AND ended_at IS NOT NULL  -- exclude active timer sessions
-ON CONFLICT (user_id, date) DO UPDATE SET
-  total_minutes = EXCLUDED.total_minutes,
-  session_count = EXCLUDED.session_count,
-  modules_completed = EXCLUDED.modules_completed,
-  courses_studied = EXCLUDED.courses_studied,
-  streak_day = EXCLUDED.streak_day,
-  updated_at = now();
-```
+Session inserts, edits and deletions refresh the affected date in the same transaction. Both the session trigger and the daily cron sum completed sessions by `(user_id, study_date)` and set `streak_day` when `frozen` is true or there are at least 15 minutes. The cron checks each user’s current local date and preserves pre-migration aggregates until their sessions change.
 
 ---
 
@@ -1037,6 +991,7 @@ interface StudySession {
   user_id: string;
   course_id: string;
   started_at: string;       // ISO datetime
+  study_date: string;       // Recorded calendar date
   ended_at: string | null;  // null = active timer
   duration_minutes: number;
   session_type: 'manual' | 'timer';
@@ -1058,6 +1013,7 @@ interface DailyStat {
   modules_completed: number;
   courses_studied: string[];  // UUID[]
   streak_day: boolean;
+  frozen: boolean;
   created_at: string;
   updated_at: string;
 }

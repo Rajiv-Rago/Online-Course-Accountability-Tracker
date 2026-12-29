@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
@@ -61,8 +61,10 @@ vi.mock('../actions/visualization-actions', () => ({
 
 // Mock hooks
 const mockRefetch = vi.fn();
-const mockUseHeatmapData = vi.fn(() => ({
+const heatmapResult = (year = 2026) => ({
   data: {
+    year,
+    currentYear: 2026,
     cells: [{ date: '2026-01-01', dayOfWeek: 0, weekIndex: 0, minutes: 30, sessionCount: 1, level: 1 }],
     totalWeeks: 52,
     summary: {
@@ -76,10 +78,11 @@ const mockUseHeatmapData = vi.fn(() => ({
   isLoading: false,
   error: null,
   refetch: mockRefetch,
-}));
+});
+const mockUseHeatmapData = vi.fn<(year?: number) => unknown>(heatmapResult);
 
 vi.mock('../hooks/use-heatmap-data', () => ({
-  useHeatmapData: (...args: any[]) => mockUseHeatmapData(...args),
+  useHeatmapData: (year?: number) => mockUseHeatmapData(year),
 }));
 
 import { HeatmapFullPage } from './heatmap-full-page';
@@ -98,22 +101,7 @@ describe('HeatmapFullPage', () => {
       forward: vi.fn(),
     });
     vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams() as any);
-    mockUseHeatmapData.mockReturnValue({
-      data: {
-        cells: [{ date: '2026-01-01', dayOfWeek: 0, weekIndex: 0, minutes: 30, sessionCount: 1, level: 1 }],
-        totalWeeks: 52,
-        summary: {
-          totalHours: 100,
-          totalSessions: 50,
-          totalActiveDays: 30,
-          longestStreak: 7,
-          mostActiveDay: 'Tuesday',
-        },
-      },
-      isLoading: false,
-      error: null,
-      refetch: mockRefetch,
-    });
+    mockUseHeatmapData.mockImplementation(heatmapResult);
   });
 
   it('renders page title', () => {
@@ -129,7 +117,7 @@ describe('HeatmapFullPage', () => {
 
   it('renders current year by default', () => {
     render(<HeatmapFullPage />);
-    const currentYear = new Date().getFullYear();
+    const currentYear = 2026;
     expect(screen.getByText(String(currentYear))).toBeDefined();
   });
 
@@ -190,7 +178,7 @@ describe('HeatmapFullPage', () => {
 
   it('navigates to previous year when left arrow is clicked', () => {
     render(<HeatmapFullPage />);
-    const currentYear = new Date().getFullYear();
+    const currentYear = 2026;
     // Find the first chevron button (previous year)
     const buttons = screen.getAllByRole('button');
     // The chevron left button has ChevronLeft icon

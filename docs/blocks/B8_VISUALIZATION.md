@@ -133,7 +133,7 @@ const RechartsLineChart = dynamic(
 
 ### 6.1 Study Heatmap (GitHub-style)
 
-**Data Source**: `daily_stats` (365 most recent days)
+**Data Source**: `daily_stats` for the selected calendar year. The default year and current day follow the user’s profile time zone. Clicking a day lists completed sessions with that stored `study_date`. The longest streak uses the shared streak calculation and includes frozen days. Session-based charts and patterns also group by the recorded study date.
 
 **Layout**:
 - Grid: 53 columns (weeks) x 7 rows (days, Mon-Sun)

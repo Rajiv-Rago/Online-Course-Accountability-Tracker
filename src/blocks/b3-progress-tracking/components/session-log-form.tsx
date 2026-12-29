@@ -3,7 +3,9 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
+import { useProfile } from '@/blocks/b1-user-profile/hooks/use-profile';
+import { studyDate } from '@/lib/study-day';
 import { CalendarIcon, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,7 +33,10 @@ export function SessionLogForm() {
   const mutations = useSessionMutations();
 
   const [courseId, setCourseId] = useState('');
-  const [date, setDate] = useState<Date>(new Date());
+  const { profile, isLoading: profileLoading } = useProfile();
+  const today = studyDate(profile?.timezone);
+  const [selectedDate, setDate] = useState<Date>();
+  const date = selectedDate ?? parseISO(today);
   const [durationMinutes, setDurationMinutes] = useState(30);
   const [modulesCompleted, setModulesCompleted] = useState(0);
   const [notes, setNotes] = useState('');
@@ -55,7 +60,7 @@ export function SessionLogForm() {
     if (!courseId) errs.courseId = 'Please select a course';
     if (durationMinutes < 1) errs.duration = 'Minimum 1 minute';
     if (durationMinutes > 480) errs.duration = 'Maximum 8 hours (480 min)';
-    if (date > new Date()) errs.date = 'Cannot log future sessions';
+    if (format(date, 'yyyy-MM-dd') > today) errs.date = 'Cannot log future sessions';
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -134,7 +139,7 @@ export function SessionLogForm() {
               mode="single"
               selected={date}
               onSelect={(d) => d && setDate(d)}
-              disabled={(d) => d > new Date()}
+              disabled={(d) => format(d, 'yyyy-MM-dd') > today}
               initialFocus
             />
           </PopoverContent>
@@ -249,7 +254,7 @@ export function SessionLogForm() {
         >
           Cancel
         </Button>
-        <Button type="submit" disabled={mutations.isLoading}>
+        <Button type="submit" disabled={profileLoading || mutations.isLoading}>
           {mutations.isLoading ? 'Logging...' : 'Log Session'}
         </Button>
       </div>

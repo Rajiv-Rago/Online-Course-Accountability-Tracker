@@ -3,7 +3,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { revalidatePath } from 'next/cache';
 import type { StudySession } from '@/lib/types';
-import { upsertDailyStats } from './stats-actions';
+import { afterDailyStatsChange } from '../lib/after-daily-stats-change';
 import { checkAchievements } from '@/blocks/b7-social/actions/achievement-actions';
 
 interface ActionResult<T = void> {
@@ -107,12 +107,13 @@ export async function finalizeTimerSession(
     // Update course progress
     const session = data as StudySession;
     if (session.modules_completed > 0 || session.duration_minutes > 0) {
-      const { data: course } = await supabase
+      const { data: course, error: courseError } = await supabase
         .from('courses')
         .select('completed_modules, completed_hours, status')
         .eq('id', session.course_id)
         .single();
 
+      if (courseError) return { error: courseError.message };
       if (course) {
         const updates: Record<string, unknown> = {};
         if (session.modules_completed > 0) {
@@ -128,15 +129,12 @@ export async function finalizeTimerSession(
         if (course.status === 'not_started') {
           updates.status = 'in_progress';
         }
-        await supabase.from('courses').update(updates).eq('id', session.course_id);
+        const { error: updateError } = await supabase.from('courses').update(updates).eq('id', session.course_id);
+        if (updateError) return { error: updateError.message };
       }
     }
 
-    // Recalculate daily stats
-    const sessionDate = new Date(session.started_at)
-      .toISOString()
-      .split('T')[0];
-    await upsertDailyStats(userId, sessionDate);
+    await afterDailyStatsChange(supabase, userId, session.study_date);
 
     // Check for session-based achievements
     await checkAchievements('session_logged').catch(() => {});

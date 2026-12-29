@@ -6,6 +6,8 @@ const mockFetchNextPage = vi.fn();
 const mockDeleteMutate = vi.fn();
 const mockUpdateMutate = vi.fn();
 
+vi.mock('../hooks/use-daily-stats', () => ({ useDailyStats: () => ({ data: null }) }));
+
 vi.mock('../hooks/use-sessions', () => ({
   useSessions: vi.fn(() => ({
     data: null,
@@ -71,6 +73,7 @@ const makeSessions = (count: number) =>
     user_id: 'user-1',
     course_id: `course-${i}`,
     started_at: '2024-06-01T10:00:00Z',
+    study_date: '2024-06-01',
     ended_at: '2024-06-01T10:30:00Z',
     duration_minutes: 30,
     modules_completed: 2,

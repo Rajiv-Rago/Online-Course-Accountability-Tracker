@@ -1,3 +1,4 @@
+import { shiftStudyDate, studyDate } from '@/lib/study-day';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { setMockUser, clearMockUser, setMockAdminClient, DEFAULT_USER } from '@/test/helpers/auth';
 import { buildAchievement } from '@/test/factories';
@@ -19,7 +20,7 @@ describe('getAchievements', () => {
       { id: 's1', started_at: '2024-06-15T14:00:00Z', duration_minutes: 30 },
     ], error: null });
     mockClient.__setResult('daily_stats', 'select', { data: [
-      { date: '2024-06-15', total_minutes: 30, streak_day: true },
+      { date: studyDate(), total_minutes: 30, streak_day: true },
     ], error: null });
     mockClient.__setResult('courses', 'select', { data: [
       { id: 'c1', platform: 'udemy', status: 'in_progress', completed_modules: 5, total_modules: 10 },
@@ -49,9 +50,9 @@ describe('getAchievements', () => {
     ], error: null });
     // Streak days
     mockClient.__setResult('daily_stats', 'select', { data: [
-      { date: '2024-06-15', total_minutes: 30, streak_day: true },
-      { date: '2024-06-14', total_minutes: 45, streak_day: true },
-      { date: '2024-06-13', total_minutes: 20, streak_day: true },
+      { date: studyDate(), total_minutes: 30, streak_day: true },
+      { date: shiftStudyDate(studyDate(), -1), total_minutes: 45, streak_day: true },
+      { date: shiftStudyDate(studyDate(), -2), total_minutes: 20, streak_day: true },
     ], error: null });
     mockClient.__setResult('courses', 'select', { data: [], error: null });
     mockClient.__setResult('study_buddies', 'select', { data: [], error: null });
@@ -111,7 +112,7 @@ describe('checkAchievements', () => {
       { id: 's1', started_at: '2024-06-15T14:00:00Z', duration_minutes: 30 },
     ], error: null });
     mockClient.__setResult('daily_stats', 'select', { data: [
-      { date: '2024-06-15', total_minutes: 30, streak_day: true, session_count: 1 },
+      { date: studyDate(), total_minutes: 30, streak_day: true, session_count: 1 },
     ], error: null });
     mockClient.__setResult('courses', 'select', { data: [], error: null });
     mockClient.__setResult('study_buddies', 'select', { data: [], error: null });

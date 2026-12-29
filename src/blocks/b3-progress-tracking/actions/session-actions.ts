@@ -9,7 +9,7 @@ import {
   type CreateSessionInput,
   type UpdateSessionInput,
 } from '../lib/session-validation';
-import { upsertDailyStats } from './stats-actions';
+import { afterDailyStatsChange } from '../lib/after-daily-stats-change';
 import { checkAchievements } from '@/blocks/b7-social/actions/achievement-actions';
 
 interface ActionResult<T = void> {
@@ -46,6 +46,7 @@ export async function createSession(
         user_id: userId,
         course_id: parsed.courseId,
         started_at: startedAt,
+        study_date: parsed.date,
         ended_at: new Date(
           new Date(startedAt).getTime() + parsed.durationMinutes * 60000
         ).toISOString(),
@@ -62,8 +63,7 @@ export async function createSession(
     // Update course progress
     await updateCourseProgress(supabase, parsed.courseId, parsed.modulesCompleted, parsed.durationMinutes);
 
-    // Recalculate daily stats (trigger handles basic insert, but we need streak_day)
-    await upsertDailyStats(userId, parsed.date);
+    await afterDailyStatsChange(supabase, userId, parsed.date);
 
     // Check for session-based achievements
     await checkAchievements('session_logged').catch(() => {});
@@ -96,7 +96,8 @@ export async function updateSession(
       .eq('id', sessionId)
       .single();
 
-    if (fetchError || !existing) return { error: 'Session not found' };
+    if (fetchError?.code === 'PGRST116' || (!existing && !fetchError)) return { error: 'Session not found' };
+    if (fetchError) return { error: fetchError.message };
     if (existing.user_id !== userId) return { error: 'Unauthorized' };
 
     const updates: Record<string, unknown> = {};
@@ -121,11 +122,7 @@ export async function updateSession(
 
     if (error) return { error: error.message };
 
-    // Recalculate daily stats for the session date
-    const sessionDate = new Date(existing.started_at)
-      .toISOString()
-      .split('T')[0];
-    await upsertDailyStats(userId, sessionDate);
+    await afterDailyStatsChange(supabase, userId, existing.study_date);
 
     // Update course progress if modules or duration changed
     const modulesDiff = parsed.modulesCompleted !== undefined
@@ -163,7 +160,8 @@ export async function deleteSession(
       .eq('id', sessionId)
       .single();
 
-    if (fetchError || !existing) return { error: 'Session not found' };
+    if (fetchError?.code === 'PGRST116' || (!existing && !fetchError)) return { error: 'Session not found' };
+    if (fetchError) return { error: fetchError.message };
     if (existing.user_id !== userId) return { error: 'Unauthorized' };
 
     const { error } = await supabase
@@ -173,11 +171,7 @@ export async function deleteSession(
 
     if (error) return { error: error.message };
 
-    // Recalculate daily stats for the affected date
-    const sessionDate = new Date(existing.started_at)
-      .toISOString()
-      .split('T')[0];
-    await upsertDailyStats(userId, sessionDate);
+    await afterDailyStatsChange(supabase, userId, existing.study_date);
 
     // Subtract from course progress
     await updateCourseProgress(
@@ -221,12 +215,13 @@ export async function fetchSessions(options?: {
 
     if (options?.cursor) {
       // Cursor-based: fetch sessions older than the cursor session
-      const { data: cursorSession } = await supabase
+      const { data: cursorSession, error: cursorError } = await supabase
         .from('study_sessions')
         .select('started_at')
         .eq('id', options.cursor)
         .single();
 
+      if (cursorError) return { error: cursorError.message };
       if (cursorSession) {
         query = query.lt('started_at', cursorSession.started_at);
       }
@@ -263,12 +258,13 @@ async function updateCourseProgress(
 ) {
   if (modulesDelta === 0 && minutesDelta === 0) return;
 
-  const { data: course } = await supabase
+  const { data: course, error: courseError } = await supabase
     .from('courses')
     .select('completed_modules, completed_hours, status')
     .eq('id', courseId)
     .single();
 
+  if (courseError) throw new Error(courseError.message);
   if (!course) return;
 
   const updates: Record<string, unknown> = {};
@@ -291,5 +287,6 @@ async function updateCourseProgress(
     updates.status = 'in_progress';
   }
 
-  await supabase.from('courses').update(updates).eq('id', courseId);
+  const { error } = await supabase.from('courses').update(updates).eq('id', courseId);
+  if (error) throw new Error(error.message);
 }

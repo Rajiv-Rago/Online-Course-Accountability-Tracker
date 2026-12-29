@@ -109,7 +109,6 @@ describe('finalizeTimerSession', () => {
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
     mockClient.__setResult('study_sessions', 'select', { data: [], error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { finalizeTimerSession } = await import('./timer-actions');
     const result = await finalizeTimerSession('sess-1', 45, 'Good focus session', 2);
@@ -146,7 +145,6 @@ describe('finalizeTimerSession', () => {
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
     mockClient.__setResult('study_sessions', 'select', { data: [], error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { finalizeTimerSession } = await import('./timer-actions');
     await finalizeTimerSession('sess-1', 0);
@@ -166,7 +164,6 @@ describe('finalizeTimerSession', () => {
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
     mockClient.__setResult('study_sessions', 'select', { data: [], error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { finalizeTimerSession } = await import('./timer-actions');
     await finalizeTimerSession('sess-1', 30);
@@ -185,7 +182,6 @@ describe('finalizeTimerSession', () => {
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
     mockClient.__setResult('study_sessions', 'select', { data: [], error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { finalizeTimerSession } = await import('./timer-actions');
     await finalizeTimerSession('sess-1', 20); // no notes, no modules

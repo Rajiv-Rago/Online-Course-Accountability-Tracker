@@ -22,7 +22,7 @@ export function usePatternInsights(courseIds: string[], dateRange: DateRange) {
       if (result.error) throw new Error(result.error);
 
       const sessions = result.data!;
-      const dates = new Set(sessions.map((s) => s.started_at.split('T')[0]));
+      const dates = new Set(sessions.map((s) => s.study_date));
       const hasSufficientData = dates.size >= 14 && sessions.length >= 10;
 
       const insights = hasSufficientData ? detectPatterns(sessions) : [];

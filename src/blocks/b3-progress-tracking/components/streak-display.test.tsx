@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 
 const mockApplyFreezeMutate = vi.fn();
@@ -16,29 +16,8 @@ vi.mock('../hooks/use-streak', () => ({
   })),
 }));
 
-vi.mock('@tanstack/react-query', () => ({
-  useQuery: vi.fn(() => ({
-    data: null,
-    isLoading: false,
-  })),
-  useQueryClient: vi.fn(() => ({
-    invalidateQueries: vi.fn(),
-  })),
-  useMutation: vi.fn(() => ({
-    mutate: vi.fn(),
-    isPending: false,
-  })),
-}));
-
-vi.mock('../actions/stats-actions', () => ({
-  fetchDailyStats: vi.fn(),
-  fetchStreakData: vi.fn(),
-  applyStreakFreeze: vi.fn(),
-  fetchTodayStats: vi.fn(),
-}));
-
 vi.mock('./streak-calendar', () => ({
-  StreakCalendar: ({ dailyStats, today }: { dailyStats: any[]; today: Date }) => (
+  StreakCalendar: ({ dailyStats, today }: { dailyStats: any[]; today: string }) => (
     <div data-testid="streak-calendar" data-count={dailyStats.length}>
       Streak Calendar
     </div>
@@ -65,7 +44,6 @@ vi.mock('./streak-freeze-button', () => ({
 
 import { StreakDisplay } from './streak-display';
 import { useStreak } from '../hooks/use-streak';
-import { useQuery } from '@tanstack/react-query';
 
 describe('StreakDisplay', () => {
   beforeEach(() => {
@@ -89,6 +67,8 @@ describe('StreakDisplay', () => {
   it('renders streak title when loaded', () => {
     vi.mocked(useStreak).mockReturnValue({
       data: {
+        todayDate: '2024-06-01',
+        dailyStats: [],
         currentStreak: 5,
         longestStreak: 10,
         freezeCount: 2,
@@ -108,6 +88,8 @@ describe('StreakDisplay', () => {
   it('displays current streak count', () => {
     vi.mocked(useStreak).mockReturnValue({
       data: {
+        todayDate: '2024-06-01',
+        dailyStats: [],
         currentStreak: 7,
         longestStreak: 14,
         freezeCount: 3,
@@ -128,6 +110,8 @@ describe('StreakDisplay', () => {
   it('displays longest streak count', () => {
     vi.mocked(useStreak).mockReturnValue({
       data: {
+        todayDate: '2024-06-01',
+        dailyStats: [],
         currentStreak: 7,
         longestStreak: 14,
         freezeCount: 3,
@@ -148,6 +132,8 @@ describe('StreakDisplay', () => {
   it('displays freeze count', () => {
     vi.mocked(useStreak).mockReturnValue({
       data: {
+        todayDate: '2024-06-01',
+        dailyStats: [],
         currentStreak: 7,
         longestStreak: 14,
         freezeCount: 3,
@@ -168,6 +154,8 @@ describe('StreakDisplay', () => {
   it('shows 0 for all stats when data has zeroes', () => {
     vi.mocked(useStreak).mockReturnValue({
       data: {
+        todayDate: '2024-06-01',
+        dailyStats: [],
         currentStreak: 0,
         longestStreak: 0,
         freezeCount: 0,
@@ -188,6 +176,8 @@ describe('StreakDisplay', () => {
   it('shows freeze button when user has not studied today', () => {
     vi.mocked(useStreak).mockReturnValue({
       data: {
+        todayDate: '2024-06-01',
+        dailyStats: [],
         currentStreak: 5,
         longestStreak: 10,
         freezeCount: 2,
@@ -204,9 +194,11 @@ describe('StreakDisplay', () => {
     expect(screen.getByTestId('streak-freeze-button')).toBeDefined();
   });
 
-  it('hides freeze button when user has studied today', () => {
+  it('can apply yesterday’s freeze after studying today', () => {
     vi.mocked(useStreak).mockReturnValue({
       data: {
+        todayDate: '2024-06-01',
+        dailyStats: [],
         currentStreak: 5,
         longestStreak: 10,
         freezeCount: 2,
@@ -220,12 +212,15 @@ describe('StreakDisplay', () => {
     });
 
     render(<StreakDisplay />);
-    expect(screen.queryByTestId('streak-freeze-button')).toBeNull();
+    fireEvent.click(screen.getByTestId('freeze-btn'));
+    expect(mockApplyFreezeMutate).toHaveBeenCalledExactlyOnceWith();
   });
 
   it('renders streak calendar when calendarStats are available', () => {
     vi.mocked(useStreak).mockReturnValue({
       data: {
+        todayDate: '2024-06-01',
+        dailyStats: [],
         currentStreak: 5,
         longestStreak: 10,
         freezeCount: 2,
@@ -236,12 +231,6 @@ describe('StreakDisplay', () => {
       isLoading: false,
       error: null,
       applyFreeze: { mutate: mockApplyFreezeMutate, isPending: false } as any,
-    });
-
-    // Make useQuery return calendar data
-    vi.mocked(useQuery).mockReturnValue({
-      data: [{ date: '2024-06-01', total_minutes: 30, streak_day: true }],
-      isLoading: false,
     });
 
     render(<StreakDisplay />);

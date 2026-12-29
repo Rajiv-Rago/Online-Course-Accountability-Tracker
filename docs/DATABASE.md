@@ -191,6 +191,7 @@ CREATE TABLE public.study_sessions (
   user_id           UUID        NOT NULL REFERENCES public.user_profiles(id) ON DELETE CASCADE,
   course_id         UUID        NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
   started_at        TIMESTAMPTZ NOT NULL,
+  study_date        DATE        NOT NULL,
   ended_at          TIMESTAMPTZ,
   duration_minutes  INTEGER     NOT NULL,
   modules_completed INTEGER     DEFAULT 0,
@@ -218,6 +219,8 @@ CREATE TABLE public.daily_stats (
   modules_completed INTEGER     DEFAULT 0,
   courses_studied   JSONB       DEFAULT '[]'::jsonb,
   streak_day        BOOLEAN     DEFAULT false,
+  frozen            BOOLEAN     NOT NULL DEFAULT false,
+  legacy_rollup     BOOLEAN     NOT NULL DEFAULT false,
   created_at        TIMESTAMPTZ DEFAULT now(),
   updated_at        TIMESTAMPTZ DEFAULT now(),
 
@@ -226,8 +229,13 @@ CREATE TABLE public.daily_stats (
 
 COMMENT ON TABLE  public.daily_stats IS 'Aggregated statistics per user per day.';
 COMMENT ON COLUMN public.daily_stats.courses_studied IS 'JSON array of course UUID strings studied that day.';
-COMMENT ON COLUMN public.daily_stats.streak_day IS 'True when the user met their daily study goal.';
+COMMENT ON COLUMN public.daily_stats.streak_day IS 'True for at least 15 minutes of study or a frozen day.';
 ```
+
+
+Migration 00005 backfills `study_sessions.study_date` from UTC. New sessions use the profile time zone at the start instant if a date was omitted. Daily aggregates use the stored date and preserve `frozen` on refresh. The cron leaves `legacy_rollup` rows alone until a session mutation refreshes them.
+
+`streak_freeze_balances` stores a balance of zero to two and the most recent grant month. RLS allows authenticated users to read their own row. The authentication-scoped RPCs `get_streak_freeze_balance()` and `apply_streak_freeze()` calculate monthly grants in the profile time zone. The spending RPC serializes concurrent spends and writes the freeze and balance together.
 
 #### 5. ai_analyses
 
@@ -486,51 +494,9 @@ CREATE TRIGGER set_updated_at_study_buddies
 
 -- ---------------------------------------------------------------------------
 -- 4.2 Daily stats aggregation trigger
---     When a study_session is inserted, upsert the matching daily_stats row.
--- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.handle_study_session_aggregate()
-RETURNS TRIGGER AS $$
-DECLARE
-  session_date DATE;
-  course_uuid  TEXT;
-BEGIN
-  -- Derive the date from the session's started_at in UTC
-  session_date := (NEW.started_at AT TIME ZONE 'UTC')::date;
-  course_uuid  := NEW.course_id::text;
-
-  INSERT INTO public.daily_stats (user_id, date, total_minutes, session_count, modules_completed, courses_studied, streak_day)
-  VALUES (
-    NEW.user_id,
-    session_date,
-    NEW.duration_minutes,
-    1,
-    NEW.modules_completed,
-    jsonb_build_array(course_uuid),
-    false  -- streak_day is evaluated separately
-  )
-  ON CONFLICT (user_id, date)
-  DO UPDATE SET
-    total_minutes     = daily_stats.total_minutes     + EXCLUDED.total_minutes,
-    session_count     = daily_stats.session_count     + EXCLUDED.session_count,
-    modules_completed = daily_stats.modules_completed + EXCLUDED.modules_completed,
-    courses_studied   = (
-      -- Merge course UUID into the existing array (deduplicated)
-      SELECT jsonb_agg(DISTINCT val)
-      FROM (
-        SELECT val FROM jsonb_array_elements(daily_stats.courses_studied) AS val
-        UNION
-        SELECT val FROM jsonb_array_elements(EXCLUDED.courses_studied) AS val
-      ) sub
-    ),
-    updated_at = now();
-
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
-CREATE TRIGGER trg_study_session_aggregate
-  AFTER INSERT ON public.study_sessions
-  FOR EACH ROW EXECUTE FUNCTION public.handle_study_session_aggregate();
+-- Migration 00005 defines assign_study_date and handle_study_session_aggregate.
+-- Session writes and the cron both use refresh_study_day to aggregate completed
+-- sessions by study_date and preserve the frozen flag.
 
 -- ---------------------------------------------------------------------------
 -- 4.3 Auto-create user_profile on auth.users signup

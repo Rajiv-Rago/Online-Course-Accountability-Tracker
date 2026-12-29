@@ -1,5 +1,7 @@
 'use server';
 
+import { readCurrentStreak } from '@/lib/supabase/read-streak';
+import { studyDate } from '@/lib/study-day';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { ActionResult, BuddyWithProfile } from '@/lib/types';
@@ -357,8 +359,11 @@ export async function getBuddyActivity(buddyUserId: string): Promise<ActionResul
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) return { error: 'Unauthorized' };
 
+    const parsed = sendBuddyRequestSchema.shape.recipientId.safeParse(buddyUserId);
+    if (!parsed.success) return { error: parsed.error.errors[0].message };
+
     // Verify accepted buddy relationship
-    const { data: relationship } = await supabase
+    const { data: relationship, error: relationshipError } = await supabase
       .from('study_buddies')
       .select('id')
       .eq('status', 'accepted')
@@ -367,6 +372,7 @@ export async function getBuddyActivity(buddyUserId: string): Promise<ActionResul
       )
       .maybeSingle();
 
+    if (relationshipError) return { error: relationshipError.message };
     if (!relationship) return { error: 'Not connected with this user' };
 
     const admin = createAdminClient();
@@ -380,10 +386,10 @@ export async function getBuddyActivity(buddyUserId: string): Promise<ActionResul
     monday.setHours(0, 0, 0, 0);
     const weekStart = monday.toISOString();
 
-    const [profileResult, sessionsResult, dailyStatsResult, coursesResult, achievementsResult] = await Promise.all([
+    const [profileResult, sessionsResult, coursesResult, achievementsResult] = await Promise.all([
       admin
         .from('user_profiles')
-        .select('id, display_name, avatar_url')
+        .select('id, display_name, avatar_url, timezone')
         .eq('id', buddyUserId)
         .single(),
       admin
@@ -392,12 +398,6 @@ export async function getBuddyActivity(buddyUserId: string): Promise<ActionResul
         .eq('user_id', buddyUserId)
         .gte('started_at', weekStart)
         .order('started_at', { ascending: false }),
-      admin
-        .from('daily_stats')
-        .select('date, streak_day')
-        .eq('user_id', buddyUserId)
-        .order('date', { ascending: false })
-        .limit(100),
       admin
         .from('courses')
         .select('id')
@@ -411,14 +411,12 @@ export async function getBuddyActivity(buddyUserId: string): Promise<ActionResul
         .order('earned_at', { ascending: false }),
     ]);
 
-    if (profileResult.error) return { error: profileResult.error.message };
-
-    // Calculate streak
-    let streak = 0;
-    for (const stat of dailyStatsResult.data ?? []) {
-      if (stat.streak_day) streak++;
-      else break;
+    for (const result of [profileResult, sessionsResult, coursesResult, achievementsResult]) {
+      if (result.error) return { error: result.error.message };
     }
+    if (!profileResult.data) return { error: 'Buddy profile not found' };
+    const { timezone, ...profile } = profileResult.data;
+    const streak = await readCurrentStreak(admin, buddyUserId, studyDate(timezone));
 
     // Calculate hours this week
     const weekMinutes = (sessionsResult.data ?? []).reduce(
@@ -431,7 +429,7 @@ export async function getBuddyActivity(buddyUserId: string): Promise<ActionResul
 
     return {
       data: {
-        profile: profileResult.data,
+        profile,
         streak,
         hoursThisWeek: Math.round((weekMinutes / 60) * 10) / 10,
         activeCoursesCount: (coursesResult.data ?? []).length,

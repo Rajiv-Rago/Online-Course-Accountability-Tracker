@@ -87,8 +87,9 @@ describe('exportUserData', () => {
     const profile = buildProfile({ slack_webhook_url: 'https://hooks.slack.com/test', discord_webhook_url: null });
     mockClient.__setTableResult('user_profiles', { data: profile, error: null });
     mockClient.__setTableResult('courses', { data: [], error: null });
-    mockClient.__setTableResult('study_sessions', { data: [], error: null });
-    mockClient.__setTableResult('daily_stats', { data: [], error: null });
+    mockClient.__setTableResult('study_sessions', { data: [{ study_date: '2026-12-29' }], error: null });
+    mockClient.__setTableResult('daily_stats', { data: [{ frozen: true }], error: null });
+    mockClient.rpc.mockResolvedValueOnce({ data: 2, error: null });
     mockClient.__setTableResult('ai_analyses', { data: [], error: null });
     mockClient.__setTableResult('weekly_reports', { data: [], error: null });
     mockClient.__setTableResult('notifications', { data: [], error: null });
@@ -101,6 +102,9 @@ describe('exportUserData', () => {
     expect(parsed.exported_at).toBeDefined();
     expect(parsed.profile).toBeDefined();
     expect(parsed.courses).toEqual([]);
+    expect(parsed.study_sessions).toEqual([{ study_date: '2026-12-29' }]);
+    expect(parsed.daily_stats).toEqual([{ frozen: true }]);
+    expect(parsed.streak_freeze_balance).toBe(2);
   });
 
   it('redacts webhook URLs', async () => {

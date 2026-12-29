@@ -187,6 +187,7 @@ const StudySession = z.object({
   course_id: z.string().uuid(),
   session_type: SessionType,
   started_at: z.string().datetime(),
+  study_date: z.string().date(),
   ended_at: z.string().datetime().nullable(),
   duration_minutes: z.number().min(0),
   notes: z.string().max(5000).nullable(),
@@ -203,7 +204,8 @@ const DailyStat = z.object({
   total_minutes: z.number().min(0),
   session_count: z.number().int().min(0),
   courses_studied: z.array(z.string().uuid()),
-  goal_met: z.boolean(),
+  streak_day: z.boolean(),
+  frozen: z.boolean(),
   ...Timestamps.shape,
 });
 
@@ -1567,9 +1569,9 @@ const CronSendRemindersResponse = z.object({
 
 ---
 
-### POST /api/cron/daily-stats
+### GET /api/cron/daily-stats
 
-Aggregate daily statistics for all users. Rolls up session data into `daily_stats` rows.
+Refresh current local study days using stored session dates. The aggregate retains each freeze and preserves pre-migration rows until their sessions change.
 
 - **Authentication**: CRON_SECRET (Bearer token)
 - **Schedule**: Every day at 11:59 PM UTC
@@ -1587,11 +1589,9 @@ Authorization: Bearer <CRON_SECRET>
 
 ```ts
 const CronDailyStatsResponse = z.object({
-  success: z.boolean(),
-  users_processed: z.number().int(),
-  stats_upserted: z.number().int(),
-  streaks_updated: z.number().int(),
-  duration_ms: z.number(),
+  message: z.string(),
+  usersProcessed: z.number().int(),
+  errors: z.literal(0),
 });
 ```
 
@@ -2350,6 +2350,7 @@ const DataExport = z.object({
   courses: z.array(Course),
   sessions: z.array(StudySession),
   daily_stats: z.array(DailyStat),
+  streak_freeze_balance: z.number().int().min(0).max(2),
   analyses: z.array(AiAnalysis),
   weekly_reports: z.array(WeeklyReport),
   reminders: z.array(ReminderSchedule),
@@ -2828,6 +2829,8 @@ async function getStreakInfo(): Promise<StreakInfo>
 ```
 
 ---
+
+The Progress server action `applyStreakFreeze()` takes no arguments. It returns `{ data: { remainingFreezes } }` on success or `{ error }` when the caller lacks a freeze, local yesterday already counts, or the day before yesterday does not count. The same transaction marks yesterday and spends one freeze.
 
 ## Server Actions - B4 AI Analysis
 
@@ -3351,7 +3354,7 @@ async function getSessionDistribution(): Promise<DistributionData>
 | Daily Analysis | `POST /api/cron/daily-analysis` | Every day at 2:00 AM UTC | Runs GPT-4 analysis on all active courses for all users with recent activity |
 | Weekly Report | `POST /api/cron/weekly-report` | Every Monday at 3:00 AM UTC | Generates weekly summary reports with AI insights |
 | Send Reminders | `POST /api/cron/send-reminders` | Every 15 minutes | Processes due reminder schedules, creates notifications, sends Slack/Discord webhooks |
-| Daily Stats | `POST /api/cron/daily-stats` | Every day at 11:59 PM UTC | Aggregates session data into daily_stats rows, updates streak counters |
+| Daily Stats | `GET /api/cron/daily-stats` | Every day at 11:59 PM UTC | Refreshes each user’s current local study day |
 
 ### Vercel Cron Configuration
 

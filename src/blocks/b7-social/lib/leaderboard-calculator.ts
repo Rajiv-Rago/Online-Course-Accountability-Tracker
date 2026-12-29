@@ -1,3 +1,4 @@
+import { shiftStudyDate, studyDate, studyWeekStart } from '@/lib/study-day';
 import type { LeaderboardEntry } from '@/lib/types';
 
 /**
@@ -22,22 +23,8 @@ export function rankEntries(
  * Returns ISO date strings (YYYY-MM-DD).
  */
 export function getCurrentWeekRange(): { start: string; end: string } {
-  const now = new Date();
-  const dayOfWeek = now.getDay(); // 0=Sun, 1=Mon, ...
-  const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-
-  const monday = new Date(now);
-  monday.setDate(now.getDate() + mondayOffset);
-  monday.setHours(0, 0, 0, 0);
-
-  const sunday = new Date(monday);
-  sunday.setDate(monday.getDate() + 6);
-  sunday.setHours(23, 59, 59, 999);
-
-  return {
-    start: monday.toISOString().split('T')[0],
-    end: sunday.toISOString().split('T')[0],
-  };
+  const start = studyWeekStart(studyDate());
+  return { start, end: shiftStudyDate(start, 6) };
 }
 
 /**

@@ -52,8 +52,8 @@ npm run build                # needs the variables in .env.example; dummy values
   run it, or anything else, against a hosted database unless the user approves that exact
   change in this chat.
 - Supabase returns errors instead of throwing. Check `error` on every call.
-- Days are not consistent yet: daily stats and streaks use UTC, reminders use the user's
-  time zone. Say which one your change uses.
+- Daily stats, streaks, freezes and reminders use the user's profile time zone.
+  Previously recorded study days keep their dates. Leaderboard and weekly report weeks use UTC.
 
 ## Rules
 

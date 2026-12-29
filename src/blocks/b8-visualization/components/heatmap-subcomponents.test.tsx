@@ -19,6 +19,7 @@ const createMockCell = (overrides: Partial<HeatmapCell> = {}): HeatmapCell => ({
   weekIndex: 7,
   minutes: 45,
   sessionCount: 2,
+  streakDay: true,
   level: 2,
   ...overrides,
 });

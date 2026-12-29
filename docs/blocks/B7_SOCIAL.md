@@ -97,6 +97,8 @@ This block owns all social interaction features: the study buddy system (discove
 
 ---
 
+Social streaks use the same 365-day calculation as Progress and Dashboard, anchored to each participant’s profile time zone. A day without an aggregate ends the streak, and frozen days count toward it. Leaderboard weekly hours and session counts use UTC.
+
 ## 3. Routes
 
 | Route                    | Page Component               | Auth Required | Description                                     |
@@ -233,11 +235,11 @@ function checkAchievements(userId, trigger):
 
 ```typescript
 // first_session: count of study_sessions for user >= 1
-// streak_7: current streak_count in daily_stats >= 7
+// streak_7: at least 7 consecutive qualifying local dates ending today or yesterday
 // night_owl: count of sessions where started_at hour >= 22, total >= 5
 // marathon: any session where duration_minutes >= 180
-// consistency_king: 14 consecutive days in daily_stats where
-//   stddev(total_minutes) / avg(total_minutes) < 0.10
+// consistency_king: at least 14 consecutive local days of actual study ending today or yesterday
+//   and stddev(total_minutes) / avg(total_minutes) < 0.10 for the most recent 14
 // speed_learner: course.completed_at < course.target_completion_date
 // comeback_kid: course.status === 'completed' AND course had a prior 'paused' status
 // explorer: count of DISTINCT platform values across user's courses >= 3
