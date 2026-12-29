@@ -1,8 +1,10 @@
+const REGION_TIME_ZONE = /^(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)\/[A-Za-z0-9_+/-]+$/i;
+
 export function studyDate(timezone?: string | null, now = new Date()): string {
-  if (timezone && /^[+-]/.test(timezone)) return now.toISOString().slice(0, 10);
+  if (!timezone || !REGION_TIME_ZONE.test(timezone)) return now.toISOString().slice(0, 10);
   try {
     return new Intl.DateTimeFormat('sv-SE', {
-      timeZone: timezone || 'UTC',
+      timeZone: timezone,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',

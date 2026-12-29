@@ -822,7 +822,7 @@ Existing and new users start with one freeze. The effective balance adds one per
 
 A completed session contributes to the `study_date` stored at insertion. Timers use the profile time zone at their start instant, with UTC as the fallback for invalid time zones. Manual sessions store the picked date. A profile time zone change leaves stored dates in place. Migration 00005 gives existing sessions their UTC dates and preserves existing aggregate rows. Older app versions use the UTC date of `started_at` when they omit `study_date`, including for timers finalized after the rollout.
 
-Session inserts, edits and deletions refresh the affected date in the same transaction. Both the session trigger and the daily cron sum completed sessions by `(user_id, study_date)` and set `streak_day` when `frozen` is true or there are at least 15 minutes. Course deletion preserves historical daily aggregates. The cron checks each user’s current local date and skips protected historical aggregates until their sessions change.
+Session inserts, edits and deletions refresh the affected date in the same transaction. Both the session trigger and the daily cron sum completed sessions by `(user_id, study_date)` and set `streak_day` when `frozen` is true or there are at least 15 minutes. Course deletion retains the completed sessions in daily totals, even after later session changes. The cron checks each user’s current local date and skips pre-migration aggregates until their sessions change.
 
 ---
 

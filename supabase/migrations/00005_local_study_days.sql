@@ -7,7 +7,11 @@ CREATE INDEX study_sessions_user_study_date_idx ON public.study_sessions (user_i
 
 ALTER TABLE public.daily_stats
   ADD COLUMN frozen boolean NOT NULL DEFAULT false,
-  ADD COLUMN legacy_rollup boolean NOT NULL DEFAULT true;
+  ADD COLUMN legacy_rollup boolean NOT NULL DEFAULT true,
+  ADD COLUMN retained_minutes integer NOT NULL DEFAULT 0,
+  ADD COLUMN retained_sessions integer NOT NULL DEFAULT 0,
+  ADD COLUMN retained_modules integer NOT NULL DEFAULT 0,
+  ADD COLUMN retained_courses jsonb NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE public.daily_stats ALTER COLUMN legacy_rollup SET DEFAULT false;
 COMMENT ON COLUMN public.daily_stats.legacy_rollup IS 'Preserve historical aggregates until their sessions change.';
 COMMENT ON COLUMN public.daily_stats.streak_day IS 'True for at least 15 minutes of study or a frozen day.';
@@ -17,10 +21,11 @@ RETURNS date
 LANGUAGE plpgsql STABLE SET search_path = ''
 AS $$
 BEGIN
-  IF p_timezone ~ '^[+-]' THEN
-    RETURN (p_at AT TIME ZONE 'UTC')::date;
+  -- Match the app's zone names so PostgreSQL abbreviations and POSIX rules use UTC.
+  IF p_timezone ~* '^(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)/[A-Za-z0-9_+/-]+$' THEN
+    RETURN (p_at AT TIME ZONE p_timezone)::date;
   END IF;
-  RETURN (p_at AT TIME ZONE COALESCE(NULLIF(p_timezone, ''), 'UTC'))::date;
+  RETURN (p_at AT TIME ZONE 'UTC')::date;
 EXCEPTION WHEN invalid_parameter_value THEN
   RETURN (p_at AT TIME ZONE 'UTC')::date;
 END;
@@ -80,8 +85,15 @@ BEGIN
   END IF;
 
   UPDATE public.daily_stats AS d
-    SET total_minutes = s.minutes, session_count = s.sessions, modules_completed = s.modules,
-        courses_studied = s.courses, streak_day = d.frozen OR s.minutes >= 15, legacy_rollup = false
+    SET total_minutes = d.retained_minutes + s.minutes,
+        session_count = d.retained_sessions + s.sessions,
+        modules_completed = d.retained_modules + s.modules,
+        courses_studied = (
+          SELECT COALESCE(jsonb_agg(DISTINCT course ORDER BY course), '[]'::jsonb)
+          FROM jsonb_array_elements(d.retained_courses || s.courses) AS course
+        ),
+        streak_day = d.frozen OR d.retained_minutes + s.minutes >= 15,
+        legacy_rollup = false
     FROM (
       SELECT COALESCE(sum(duration_minutes), 0) AS minutes, count(*) AS sessions,
              COALESCE(sum(modules_completed), 0) AS modules,
@@ -107,9 +119,20 @@ BEGIN
       IF EXISTS (SELECT FROM public.courses WHERE id = OLD.course_id) THEN
         PERFORM public.refresh_study_day(OLD.user_id, OLD.study_date, false);
       ELSE
-        -- A course deletion keeps its historical aggregates, including on cron refresh.
-        UPDATE public.daily_stats SET legacy_rollup = true
-          WHERE user_id = OLD.user_id AND date = OLD.study_date AND NOT legacy_rollup;
+        -- A course cascade removes the source sessions, so retain their contribution before refreshing.
+        INSERT INTO public.daily_stats (user_id, date, retained_minutes, retained_sessions,
+                                       retained_modules, retained_courses)
+        VALUES (OLD.user_id, OLD.study_date, OLD.duration_minutes, 1, COALESCE(OLD.modules_completed, 0),
+                jsonb_build_array(OLD.course_id))
+        ON CONFLICT (user_id, date) DO UPDATE
+          SET retained_minutes = daily_stats.retained_minutes + EXCLUDED.retained_minutes,
+              retained_sessions = daily_stats.retained_sessions + EXCLUDED.retained_sessions,
+              retained_modules = daily_stats.retained_modules + EXCLUDED.retained_modules,
+              retained_courses = (
+                SELECT jsonb_agg(DISTINCT course ORDER BY course)
+                FROM jsonb_array_elements(daily_stats.retained_courses || EXCLUDED.retained_courses) AS course
+              );
+        PERFORM public.refresh_study_day(OLD.user_id, OLD.study_date, false);
       END IF;
     END IF;
     RETURN OLD;

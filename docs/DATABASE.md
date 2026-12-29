@@ -221,6 +221,10 @@ CREATE TABLE public.daily_stats (
   streak_day        BOOLEAN     DEFAULT false,
   frozen            BOOLEAN     NOT NULL DEFAULT false,
   legacy_rollup     BOOLEAN     NOT NULL DEFAULT false,
+  retained_minutes  INTEGER     NOT NULL DEFAULT 0,
+  retained_sessions INTEGER     NOT NULL DEFAULT 0,
+  retained_modules  INTEGER     NOT NULL DEFAULT 0,
+  retained_courses  JSONB       NOT NULL DEFAULT '[]'::jsonb,
   created_at        TIMESTAMPTZ DEFAULT now(),
   updated_at        TIMESTAMPTZ DEFAULT now(),
 
@@ -233,7 +237,7 @@ COMMENT ON COLUMN public.daily_stats.streak_day IS 'True for at least 15 minutes
 ```
 
 
-Migration 00005 backfills `study_sessions.study_date` from UTC. The app sends the date explicitly, and inserts from older app versions fall back to the UTC date of `started_at`. Daily aggregates use the stored date and preserve `frozen` on refresh. Deleting a course preserves its historical daily aggregates. The cron skips protected aggregates until a session mutation refreshes them.
+Migration 00005 backfills `study_sessions.study_date` from UTC. The app sends the date explicitly, and inserts from older app versions fall back to the UTC date of `started_at`. Daily aggregates use the stored date and preserve `frozen` on refresh. Course deletion moves the contribution of completed sessions into the retained totals on each daily row. Future refreshes combine retained totals with surviving sessions and deduplicate the course IDs. The cron skips pre-migration rollups until a session mutation refreshes them. Date calculations use supported region-based time zone names with a UTC fallback.
 
 `streak_freeze_balances` stores a balance of zero to two and the most recent grant month. RLS allows authenticated users to read their own row. The authentication-scoped RPCs `get_streak_freeze_balance()` and `apply_streak_freeze()` calculate monthly grants in the profile time zone. The spending RPC serializes concurrent spends and writes the freeze and balance together.
 

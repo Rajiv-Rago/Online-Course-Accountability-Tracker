@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import pg from 'pg';
+import ts from 'typescript';
 import { createClient } from '@supabase/supabase-js';
 
 const url = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL);
-if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
+const databaseUrl = new URL(process.env.DATABASE_URL);
+const loopback = ['127.0.0.1', 'localhost', '[::1]'];
+if (![url, databaseUrl].every((address) => loopback.includes(address.hostname))) {
   throw new Error('This check requires a disposable local Supabase stack');
 }
 
@@ -17,9 +22,14 @@ const must = ({ data, error }) => {
 };
 const refuses = (result, message) => assert.match(result.error?.message ?? '', message);
 const denied = (result) => assert.equal(result.error?.code, '42501');
-const localDate = (zone, at = new Date()) => new Intl.DateTimeFormat('sv-SE', {
-  timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
-}).format(at);
+async function importAppModule(path) {
+  const source = await readFile(new URL(path, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
+  return import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
+}
+
+const { studyDate: localDate } = await importAppModule('../src/lib/study-day.ts');
+const { TIMEZONES } = await importAppModule('../src/blocks/b1-user-profile/lib/timezones.ts');
 const shift = (date, days) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10);
 
 const createdUsers = [];
@@ -73,11 +83,103 @@ const freeze = (user) => user.client.rpc('apply_streak_freeze');
 const grant = async (user, count, month) => must(await admin.from('streak_freeze_balances')
   .update({ balance: count, granted_month: month }).eq('user_id', user.id));
 
+async function checkTimeZones() {
+  const db = new pg.Client({ connectionString: databaseUrl.href });
+  await db.connect();
+  try {
+    const samples = [
+      '2026-01-01T00:01:00Z', '2026-01-01T11:55:00Z', '2026-01-01T15:59:00Z',
+      '2026-01-01T16:01:00Z', '2026-01-01T23:55:00Z',
+      '2026-03-08T09:59:00Z', '2026-03-08T10:01:00Z', '2026-03-29T00:59:00Z', '2026-03-29T01:01:00Z',
+      '2026-04-04T13:59:00Z', '2026-04-04T14:01:00Z', '2026-07-01T03:55:00Z', '2026-07-01T23:55:00Z',
+      '2026-09-26T13:59:00Z', '2026-09-26T14:01:00Z', '2026-11-01T08:59:00Z', '2026-11-01T09:01:00Z',
+    ];
+    const invalid = [
+      null, '', 'Invalid/Zone', 'UTC+8', 'abc120', '+08:00', 'PHT', 'NZDT', 'AET',
+      'SST', 'WET', 'posix/America/Los_Angeles',
+    ];
+    const supported = [...TIMEZONES.map(({ value }) => value), 'America/Argentina/Buenos_Aires', 'Etc/GMT+8'];
+    for (const zone of invalid) {
+      for (const sample of samples) assert.equal(localDate(zone, new Date(sample)), sample.slice(0, 10), zone);
+    }
+    for (const zone of supported) {
+      const formatter = new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' });
+      for (const sample of samples) assert.equal(localDate(zone, new Date(sample)), formatter.format(new Date(sample)), zone);
+    }
+    const { rows } = await db.query(`
+      SELECT name, instant, public.local_study_date(instant, name)::text AS date
+      FROM (SELECT name FROM pg_catalog.pg_timezone_names UNION SELECT unnest($1::text[])) AS zones
+      CROSS JOIN unnest($2::timestamptz[]) AS samples(instant)
+    `, [[...invalid, ...supported], samples]);
+    const mismatches = rows.filter(({ name, instant, date }) => localDate(name, instant) !== date);
+    assert.equal(mismatches.length, 0, JSON.stringify(mismatches.slice(0, 12)));
+    console.log(`App and database dates match across ${rows.length} time-zone samples`);
+  } finally {
+    await db.end();
+  }
+}
+
+async function checkRetainedStudy(today, yesterday, previous) {
+  const user = await addUser('UTC');
+  await addSession(user, today, 40, { modules_completed: 3 });
+  await addSession(user, today, 20);
+  await addSession(user, today, 125, { ended_at: null, session_type: 'timer' });
+  await addSession(user, yesterday, 6);
+  await addSession(user, previous, 20, { study_date: undefined });
+  must(await admin.from('daily_stats').update({ legacy_rollup: true }).eq('user_id', user.id).eq('date', previous));
+  assert.equal(must(await freeze(user)), 0);
+
+  must(await admin.from('daily_stats').update({ legacy_rollup: true }).eq('user_id', user.id).eq('date', today));
+  const otherCourse = await addCourse(user);
+  const before = await Promise.all([today, yesterday, previous].map((date) => readDay(user, date)));
+  must(await user.client.from('courses').delete().eq('id', user.course));
+  assert.deepEqual(await Promise.all([today, yesterday, previous].map((date) => readDay(user, date))), before);
+  must(await user.client.from('daily_stats').upsert({
+    user_id: user.id, date: today, total_minutes: 0, session_count: 0,
+    modules_completed: 0, courses_studied: [], streak_day: false,
+  }, { onConflict: 'user_id,date' }));
+  must(await admin.rpc('refresh_local_daily_stats'));
+  assert.deepEqual(await readDay(user, today), before[0]);
+
+  const session = await addSession(user, today, 5, { course_id: otherCourse, modules_completed: 2 });
+  assert.deepEqual(await readDay(user, today), {
+    total_minutes: 65, session_count: 3, modules_completed: 6,
+    courses_studied: [user.course, otherCourse].sort(), frozen: false, streak_day: true,
+  });
+  await updateSession(user, session.id, { duration_minutes: 10, modules_completed: 3 });
+  assert.equal((await readDay(user, today)).total_minutes, 70);
+  assert.equal((await readDay(user, today)).modules_completed, 7);
+  await deleteSession(user, session.id);
+  assert.deepEqual(await readDay(user, today), before[0]);
+
+  await addSession(user, today, 12, { course_id: otherCourse, modules_completed: 2 });
+  must(await user.client.from('courses').delete().eq('id', otherCourse));
+  const after = {
+    total_minutes: 72, session_count: 3, modules_completed: 6,
+    courses_studied: [user.course, otherCourse].sort(), frozen: false, streak_day: true,
+  };
+  assert.deepEqual(await readDay(user, today), after);
+  must(await admin.rpc('refresh_local_daily_stats'));
+  assert.deepEqual(await readDay(user, today), after);
+
+  for (const [index, date] of [yesterday, previous].entries()) {
+    must(await admin.rpc('refresh_study_day', { p_user_id: user.id, p_date: date, p_preserve_legacy: false }));
+    assert.deepEqual(await readDay(user, date), before[index + 1]);
+  }
+
+  must(await admin.auth.admin.deleteUser(user.id));
+  createdUsers.splice(createdUsers.indexOf(user.id), 1);
+  assert.deepEqual(must(await admin.from('daily_stats').select('id').eq('user_id', user.id)), []);
+  console.log('Retained study survives new sessions, edits, deletions, cron, multiple days and frozen days');
+}
+
 try {
   const utc = await addUser('UTC');
   const today = localDate('UTC');
   const yesterday = shift(today, -1);
   const previous = shift(today, -2);
+  await checkTimeZones();
+  await checkRetainedStudy(today, yesterday, previous);
   assert.equal(await readDay(utc, today), null);
   const first = await addSession(utc, today, 14);
   assert.deepEqual(await readDay(utc, today), {

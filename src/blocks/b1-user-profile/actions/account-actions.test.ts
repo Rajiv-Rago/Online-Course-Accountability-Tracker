@@ -88,7 +88,14 @@ describe('exportUserData', () => {
     mockClient.__setTableResult('user_profiles', { data: profile, error: null });
     mockClient.__setTableResult('courses', { data: [], error: null });
     mockClient.__setTableResult('study_sessions', { data: [{ study_date: '2026-12-29' }], error: null });
-    mockClient.__setTableResult('daily_stats', { data: [{ frozen: true }], error: null });
+    const dailyStats = [{
+      frozen: true,
+      retained_minutes: 60,
+      retained_sessions: 2,
+      retained_modules: 4,
+      retained_courses: [DEFAULT_USER.id],
+    }];
+    mockClient.__setTableResult('daily_stats', { data: dailyStats, error: null });
     mockClient.rpc.mockResolvedValueOnce({ data: 2, error: null });
     mockClient.__setTableResult('ai_analyses', { data: [], error: null });
     mockClient.__setTableResult('weekly_reports', { data: [], error: null });
@@ -103,7 +110,7 @@ describe('exportUserData', () => {
     expect(parsed.profile).toBeDefined();
     expect(parsed.courses).toEqual([]);
     expect(parsed.study_sessions).toEqual([{ study_date: '2026-12-29' }]);
-    expect(parsed.daily_stats).toEqual([{ frozen: true }]);
+    expect(parsed.daily_stats).toEqual(dailyStats);
     expect(parsed.streak_freeze_balance).toBe(2);
   });
 
