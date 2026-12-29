@@ -12,6 +12,37 @@ ALTER TABLE public.daily_stats
   ADD COLUMN retained_sessions integer NOT NULL DEFAULT 0,
   ADD COLUMN retained_modules integer NOT NULL DEFAULT 0,
   ADD COLUMN retained_courses jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- Preserve stored study history whose original sessions were already removed.
+WITH session_totals AS (
+  SELECT user_id, study_date,
+         sum(duration_minutes) FILTER (WHERE ended_at IS NOT NULL) AS minutes,
+         count(*) AS sessions,
+         sum(modules_completed) FILTER (WHERE ended_at IS NOT NULL) AS modules,
+         jsonb_agg(DISTINCT course_id) AS courses
+  FROM public.study_sessions
+  GROUP BY user_id, study_date
+), retained AS (
+  SELECT d.id,
+         GREATEST(0, COALESCE(d.total_minutes, 0) - GREATEST(0, s.minutes)) AS minutes,
+         GREATEST(0, COALESCE(d.session_count, 0) - COALESCE(s.sessions, 0)) AS sessions,
+         GREATEST(0, COALESCE(d.modules_completed, 0) - GREATEST(0, s.modules)) AS modules,
+         (
+           SELECT COALESCE(jsonb_agg(DISTINCT course ORDER BY course), '[]'::jsonb)
+           FROM jsonb_array_elements(
+             CASE WHEN jsonb_typeof(d.courses_studied) = 'array' THEN d.courses_studied ELSE '[]'::jsonb END
+           ) AS course
+           WHERE jsonb_typeof(course) = 'string'
+             AND NOT COALESCE(s.courses, '[]'::jsonb) @> jsonb_build_array(course)
+         ) AS courses
+  FROM public.daily_stats AS d
+  LEFT JOIN session_totals AS s ON s.user_id = d.user_id AND s.study_date = d.date
+)
+UPDATE public.daily_stats AS d
+SET retained_minutes = r.minutes, retained_sessions = r.sessions,
+    retained_modules = r.modules, retained_courses = r.courses
+FROM retained AS r
+WHERE d.id = r.id AND (r.minutes, r.sessions, r.modules, r.courses) <> (0, 0, 0, '[]'::jsonb);
+
 ALTER TABLE public.daily_stats ALTER COLUMN legacy_rollup SET DEFAULT false;
 COMMENT ON COLUMN public.daily_stats.legacy_rollup IS 'Preserve historical aggregates until their sessions change.';
 COMMENT ON COLUMN public.daily_stats.streak_day IS 'True for at least 15 minutes of study or a frozen day.';

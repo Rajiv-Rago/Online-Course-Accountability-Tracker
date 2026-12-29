@@ -114,6 +114,24 @@ Run the checks for what you changed, in this order:
    .agents/skills/uat-tester/stack.sh down study-days
    ```
 
+   To verify migration 00005 against the original schema and historical data:
+
+   ```bash
+   (
+     set -e -o pipefail
+     baseline=$(mktemp -d)
+     git archive 995dd9f .agents/skills/uat-tester supabase/migrations | tar -x -C "$baseline"
+     git -C "$baseline" init -q
+     ln -s "$PWD/node_modules" "$baseline/node_modules"
+     "$baseline/.agents/skills/uat-tester/stack.sh" db study-backfill
+     trap '"$baseline/.agents/skills/uat-tester/stack.sh" down study-backfill' EXIT
+     set -a
+     source /tmp/acct-study-backfill/env
+     set +a
+     node scripts/check-study-days-backfill.mjs
+   )
+   ```
+
 - Report each command with its real result and the commit it ran on. A check you didn't
   run is "not run", with the reason, never "passed".
 - When you report on a running app, say which commit it runs.
