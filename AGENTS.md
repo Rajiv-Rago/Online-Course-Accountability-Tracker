@@ -103,6 +103,17 @@ Run the checks for what you changed, in this order:
    ```
 6. A check on the disposable database, when SQL, RLS or an admin-client query changed
 
+   ```bash
+   .agents/skills/uat-tester/stack.sh db study-days
+   (
+     set -a
+     source /tmp/acct-study-days/env
+     set +a
+     node scripts/check-study-days.mjs
+   )
+   .agents/skills/uat-tester/stack.sh down study-days
+   ```
+
 - Report each command with its real result and the commit it ran on. A check you didn't
   run is "not run", with the reason, never "passed".
 - When you report on a running app, say which commit it runs.

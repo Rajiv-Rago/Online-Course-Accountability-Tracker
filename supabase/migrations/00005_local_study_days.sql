@@ -9,16 +9,21 @@ ALTER TABLE public.daily_stats
   ADD COLUMN frozen boolean NOT NULL DEFAULT false,
   ADD COLUMN legacy_rollup boolean NOT NULL DEFAULT true;
 ALTER TABLE public.daily_stats ALTER COLUMN legacy_rollup SET DEFAULT false;
-COMMENT ON COLUMN public.daily_stats.legacy_rollup IS 'Preserve pre-migration aggregates until their sessions change.';
+COMMENT ON COLUMN public.daily_stats.legacy_rollup IS 'Preserve historical aggregates until their sessions change.';
 COMMENT ON COLUMN public.daily_stats.streak_day IS 'True for at least 15 minutes of study or a frozen day.';
 
 CREATE FUNCTION public.local_study_date(p_at timestamptz, p_timezone text)
 RETURNS date
-LANGUAGE sql STABLE SET search_path = ''
+LANGUAGE plpgsql STABLE SET search_path = ''
 AS $$
-  SELECT (p_at AT TIME ZONE COALESCE(
-    (SELECT name FROM pg_catalog.pg_timezone_names WHERE lower(name) = lower(p_timezone)), 'UTC'
-  ))::date
+BEGIN
+  IF p_timezone ~ '^[+-]' THEN
+    RETURN (p_at AT TIME ZONE 'UTC')::date;
+  END IF;
+  RETURN (p_at AT TIME ZONE COALESCE(NULLIF(p_timezone, ''), 'UTC'))::date;
+EXCEPTION WHEN invalid_parameter_value THEN
+  RETURN (p_at AT TIME ZONE 'UTC')::date;
+END;
 $$;
 
 CREATE FUNCTION public.assign_study_date()
@@ -31,8 +36,22 @@ BEGIN
       RAISE EXCEPTION 'A recorded study date cannot change';
     END IF;
   ELSIF NEW.study_date IS NULL THEN
-    NEW.study_date := public.local_study_date(NEW.started_at,
-      (SELECT timezone FROM public.user_profiles WHERE id = NEW.user_id));
+    NEW.study_date := (NEW.started_at AT TIME ZONE 'UTC')::date;
+    -- Older clients include an active timer in their UTC rollup until it is finalized.
+    IF NEW.ended_at IS NULL THEN
+      INSERT INTO public.daily_stats (user_id, date, total_minutes, session_count, modules_completed,
+                                     courses_studied, legacy_rollup)
+      VALUES (NEW.user_id, NEW.study_date, NEW.duration_minutes, 1, NEW.modules_completed,
+              jsonb_build_array(NEW.course_id), true)
+      ON CONFLICT (user_id, date) DO UPDATE
+        SET total_minutes = daily_stats.total_minutes + EXCLUDED.total_minutes,
+            session_count = daily_stats.session_count + 1,
+            modules_completed = daily_stats.modules_completed + EXCLUDED.modules_completed,
+            courses_studied = (
+              SELECT jsonb_agg(DISTINCT course)
+              FROM jsonb_array_elements(daily_stats.courses_studied || EXCLUDED.courses_studied) AS course
+            );
+    END IF;
   END IF;
   RETURN NEW;
 END;
@@ -85,7 +104,13 @@ BEGIN
     IF OLD.ended_at IS NOT NULL AND EXISTS (
       SELECT FROM public.user_profiles WHERE id = OLD.user_id
     ) THEN
-      PERFORM public.refresh_study_day(OLD.user_id, OLD.study_date, false);
+      IF EXISTS (SELECT FROM public.courses WHERE id = OLD.course_id) THEN
+        PERFORM public.refresh_study_day(OLD.user_id, OLD.study_date, false);
+      ELSE
+        -- A course deletion keeps its historical aggregates, including on cron refresh.
+        UPDATE public.daily_stats SET legacy_rollup = true
+          WHERE user_id = OLD.user_id AND date = OLD.study_date AND NOT legacy_rollup;
+      END IF;
     END IF;
     RETURN OLD;
   END IF;

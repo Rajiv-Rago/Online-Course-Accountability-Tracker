@@ -418,3 +418,29 @@ describe('fetchSessions', () => {
     expect(result.error).toBe('DB error');
   });
 });
+
+
+describe('saved sessions with follow-up failures', () => {
+  it.each([
+    ['create', 'insert', 'courses', 'update'],
+    ['update', 'update', 'daily_stats', 'select'],
+    ['delete', 'delete', 'courses', 'update'],
+  ])('keeps %s successful and reports the warning', async (action, operation, table, query) => {
+    const session = buildSession();
+    mockClient.__setResult('study_sessions', 'select', { data: session, error: null });
+    mockClient.__setResult('study_sessions', operation, { data: session, error: null });
+    mockClient.__setResult('courses', 'select', {
+      data: { completed_modules: 2, completed_hours: 1, status: 'in_progress' },
+      error: null,
+    });
+    mockClient.__setResult(table, query, { data: null, error: { message: 'follow-up failed' } });
+    const { createSession, updateSession, deleteSession } = await import('./session-actions');
+    const result = action === 'create'
+      ? await createSession({ courseId: session.course_id, date: session.study_date, durationMinutes: 15, modulesCompleted: 0 })
+      : action === 'update' ? await updateSession(session.id, { durationMinutes: 15 }) : await deleteSession(session.id);
+
+    expect(result.error).toBeUndefined();
+    expect(result.warning).toBeDefined();
+    if (action !== 'delete') expect(result.data).toEqual(session);
+  });
+});

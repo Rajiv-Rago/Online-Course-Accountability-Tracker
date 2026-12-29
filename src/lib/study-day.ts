@@ -1,4 +1,5 @@
 export function studyDate(timezone?: string | null, now = new Date()): string {
+  if (timezone && /^[+-]/.test(timezone)) return now.toISOString().slice(0, 10);
   try {
     return new Intl.DateTimeFormat('sv-SE', {
       timeZone: timezone || 'UTC',

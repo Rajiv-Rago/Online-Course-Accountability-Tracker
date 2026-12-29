@@ -1,14 +1,15 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { revalidatePath } from 'next/cache';
+import { studyDate } from '@/lib/study-day';
 import type { StudySession } from '@/lib/types';
-import { afterDailyStatsChange } from '../lib/after-daily-stats-change';
+import { afterDailyStatsChange, runSessionFollowups } from '../lib/after-daily-stats-change';
 import { checkAchievements } from '@/blocks/b7-social/actions/achievement-actions';
 
 interface ActionResult<T = void> {
   data?: T;
   error?: string;
+  warning?: string;
 }
 
 async function getAuthUserId(): Promise<string> {
@@ -31,12 +32,18 @@ export async function startTimerSession(
     const userId = await getAuthUserId();
     const supabase = await createClient();
 
+    const { data: profile, error: profileError } = await supabase
+      .from('user_profiles').select('timezone').eq('id', userId).single();
+    if (profileError) return { error: profileError.message };
+
+    const startedAt = new Date();
     const { data, error } = await supabase
       .from('study_sessions')
       .insert({
         user_id: userId,
         course_id: courseId,
-        started_at: new Date().toISOString(),
+        started_at: startedAt.toISOString(),
+        study_date: studyDate(profile?.timezone, startedAt),
         ended_at: null,
         duration_minutes: 0,
         modules_completed: 0,
@@ -104,44 +111,13 @@ export async function finalizeTimerSession(
 
     if (error) return { error: error.message };
 
-    // Update course progress
     const session = data as StudySession;
-    if (session.modules_completed > 0 || session.duration_minutes > 0) {
-      const { data: course, error: courseError } = await supabase
-        .from('courses')
-        .select('completed_modules, completed_hours, status')
-        .eq('id', session.course_id)
-        .single();
-
-      if (courseError) return { error: courseError.message };
-      if (course) {
-        const updates: Record<string, unknown> = {};
-        if (session.modules_completed > 0) {
-          updates.completed_modules =
-            (course.completed_modules ?? 0) + session.modules_completed;
-        }
-        if (session.duration_minutes > 0) {
-          const currentHours = Number(course.completed_hours) || 0;
-          updates.completed_hours =
-            Math.round((currentHours + session.duration_minutes / 60) * 100) /
-            100;
-        }
-        if (course.status === 'not_started') {
-          updates.status = 'in_progress';
-        }
-        const { error: updateError } = await supabase.from('courses').update(updates).eq('id', session.course_id);
-        if (updateError) return { error: updateError.message };
-      }
-    }
-
-    await afterDailyStatsChange(supabase, userId, session.study_date);
-
-    // Check for session-based achievements
-    await checkAchievements('session_logged').catch(() => {});
-
-    revalidatePath('/progress');
-    revalidatePath('/courses');
-    return { data: session };
+    const followups = await runSessionFollowups(
+      () => updateTimerCourseProgress(supabase, session),
+      () => afterDailyStatsChange(supabase, userId, session.study_date),
+      () => checkAchievements('session_logged')
+    );
+    return { data: session, ...followups };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -171,5 +147,38 @@ export async function recoverTimerSession(
     return { data: data as StudySession };
   } catch (e) {
     return { error: (e as Error).message };
+  }
+}
+
+async function updateTimerCourseProgress(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  session: StudySession
+) {
+  if (session.modules_completed > 0 || session.duration_minutes > 0) {
+    const { data: course, error: courseError } = await supabase
+      .from('courses')
+      .select('completed_modules, completed_hours, status')
+      .eq('id', session.course_id)
+      .single();
+
+    if (courseError) throw new Error(courseError.message);
+    if (course) {
+      const updates: Record<string, unknown> = {};
+      if (session.modules_completed > 0) {
+        updates.completed_modules =
+          (course.completed_modules ?? 0) + session.modules_completed;
+      }
+      if (session.duration_minutes > 0) {
+        const currentHours = Number(course.completed_hours) || 0;
+        updates.completed_hours =
+          Math.round((currentHours + session.duration_minutes / 60) * 100) /
+          100;
+      }
+      if (course.status === 'not_started') {
+        updates.status = 'in_progress';
+      }
+      const { error: updateError } = await supabase.from('courses').update(updates).eq('id', session.course_id);
+      if (updateError) throw new Error(updateError.message);
+    }
   }
 }

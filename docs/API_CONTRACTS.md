@@ -187,7 +187,7 @@ const StudySession = z.object({
   course_id: z.string().uuid(),
   session_type: SessionType,
   started_at: z.string().datetime(),
-  study_date: z.string().date(),
+  study_date: z.string().date(),              // UTC fallback for older clients that omit it
   ended_at: z.string().datetime().nullable(),
   duration_minutes: z.number().min(0),
   notes: z.string().max(5000).nullable(),

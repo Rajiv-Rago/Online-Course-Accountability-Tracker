@@ -1,3 +1,4 @@
+import { revalidatePath } from 'next/cache';
 import type { createClient } from '@/lib/supabase/server';
 import { STREAK_THRESHOLD_MINUTES } from '@/lib/streak-calculator';
 import { checkAchievements } from '@/blocks/b7-social/actions/achievement-actions';
@@ -16,7 +17,7 @@ export async function afterDailyStatsChange(
     .maybeSingle();
   if (error) throw new Error(error.message);
 
-  await checkAchievements('daily_stats_updated').catch(() => {});
+  const achievements = await checkAchievements('daily_stats_updated');
 
   const totalMinutes = data?.total_minutes ?? 0;
   const streakDay = totalMinutes >= STREAK_THRESHOLD_MINUTES;
@@ -26,16 +27,17 @@ export async function afterDailyStatsChange(
     const yesterday = new Date(new Date(date).getTime() - 86400000)
       .toISOString()
       .split('T')[0];
-    const { data: yesterdayStats } = await supabase
+    const { data: yesterdayStats, error: yesterdayError } = await supabase
       .from('daily_stats')
       .select('streak_day')
       .eq('user_id', userId)
       .eq('date', yesterday)
       .maybeSingle();
 
+    if (yesterdayError) throw new Error(yesterdayError.message);
     if (yesterdayStats?.streak_day) {
       const remaining = STREAK_THRESHOLD_MINUTES - totalMinutes;
-      const { data: streakNotif } = await supabase.from('notifications').insert({
+      const { data: streakNotif, error: notificationError } = await supabase.from('notifications').insert({
         user_id: userId,
         type: 'streak_warning',
         title: 'Streak at risk!',
@@ -44,9 +46,31 @@ export async function afterDailyStatsChange(
         channels_sent: ['in_app'],
       }).select().single();
 
+      if (notificationError) throw new Error(notificationError.message);
       if (streakNotif) {
-        await sendToChannels(streakNotif).catch(() => {});
+        const delivery = await sendToChannels(streakNotif);
+        if (delivery.errors.length) throw new Error(delivery.errors.join(', '));
       }
     }
   }
+  if (achievements.error) throw new Error(achievements.error);
+}
+
+export async function runSessionFollowups(
+  ...steps: Array<() => Promise<void | { error?: string }> | void>
+): Promise<{ warning?: string }> {
+  let warning: string | undefined;
+  for (const step of [...steps, () => {
+    revalidatePath('/progress');
+    revalidatePath('/courses');
+  }]) {
+    try {
+      const result = await step();
+      if (result?.error) throw new Error(result.error);
+    } catch (error) {
+      console.error('Session follow-up failed', error);
+      warning = 'Some related updates failed.';
+    }
+  }
+  return warning ? { warning } : {};
 }

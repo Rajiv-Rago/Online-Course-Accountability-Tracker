@@ -233,7 +233,7 @@ COMMENT ON COLUMN public.daily_stats.streak_day IS 'True for at least 15 minutes
 ```
 
 
-Migration 00005 backfills `study_sessions.study_date` from UTC. New sessions use the profile time zone at the start instant if a date was omitted. Daily aggregates use the stored date and preserve `frozen` on refresh. The cron leaves `legacy_rollup` rows alone until a session mutation refreshes them.
+Migration 00005 backfills `study_sessions.study_date` from UTC. The app sends the date explicitly, and inserts from older app versions fall back to the UTC date of `started_at`. Daily aggregates use the stored date and preserve `frozen` on refresh. Deleting a course preserves its historical daily aggregates. The cron skips protected aggregates until a session mutation refreshes them.
 
 `streak_freeze_balances` stores a balance of zero to two and the most recent grant month. RLS allows authenticated users to read their own row. The authentication-scoped RPCs `get_streak_freeze_balance()` and `apply_streak_freeze()` calculate monthly grants in the profile time zone. The spending RPC serializes concurrent spends and writes the freeze and balance together.
 

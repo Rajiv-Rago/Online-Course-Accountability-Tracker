@@ -11,6 +11,29 @@ beforeEach(async () => {
 });
 
 describe('startTimerSession', () => {
+  it.each([
+    ['Asia/Manila', '2026-03-10'],
+    ['America/Los_Angeles', '2026-03-09'],
+    ['Invalid/Zone', '2026-03-09'],
+    ['+08:00', '2026-03-09'],
+    [null, '2026-03-09'],
+  ])('stores the study date for %s at the start instant', async (timezone, date) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-09T23:30:00Z'));
+    try {
+      mockClient.__setResult('user_profiles', 'select', { data: { timezone }, error: null });
+      mockClient.__setResult('study_sessions', 'insert', { data: { id: 'timer' }, error: null });
+      const { startTimerSession } = await import('./timer-actions');
+      expect((await startTimerSession('course')).error).toBeUndefined();
+      expect(mockClient.__getCalls('study_sessions', 'insert')[0].data).toMatchObject({
+        started_at: '2026-03-09T23:30:00.000Z',
+        study_date: date,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('inserts a timer session with ended_at=null and session_type=timer', async () => {
     mockClient.__setResult('study_sessions', 'insert', {
       data: { id: 'timer-sess-1' },
@@ -94,6 +117,17 @@ describe('autoSaveTimerProgress', () => {
 });
 
 describe('finalizeTimerSession', () => {
+  it('returns the saved timer even when updating its course fails', async () => {
+    const session = buildSession({ duration_minutes: 20, session_type: 'timer' });
+    mockClient.__setResult('study_sessions', 'update', { data: session, error: null });
+    mockClient.__setResult('courses', 'select', { data: null, error: { message: 'follow-up failed' } });
+    const { finalizeTimerSession } = await import('./timer-actions');
+    const result = await finalizeTimerSession(session.id, 20);
+    expect(result.error).toBeUndefined();
+    expect(result.data).toEqual(session);
+    expect(result.warning).toBeDefined();
+  });
+
   it('sets ended_at and updates course progress with correct arithmetic', async () => {
     const session = buildSession({
       session_type: 'timer',

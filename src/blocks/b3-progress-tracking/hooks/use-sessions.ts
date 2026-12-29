@@ -64,6 +64,7 @@ export function useSessionMutations() {
         toast.error(result.error);
       } else {
         toast.success('Session logged successfully');
+        if (result.warning) toast.warning(result.warning);
         invalidate();
       }
     },
@@ -83,6 +84,7 @@ export function useSessionMutations() {
         toast.error(result.error);
       } else {
         toast.success('Session updated');
+        if (result.warning) toast.warning(result.warning);
         invalidate();
       }
     },
@@ -96,6 +98,7 @@ export function useSessionMutations() {
         toast.error(result.error);
       } else {
         toast.success('Session deleted');
+        if (result.warning) toast.warning(result.warning);
         invalidate();
       }
     },

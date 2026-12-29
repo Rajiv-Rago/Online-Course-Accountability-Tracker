@@ -1,7 +1,6 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { revalidatePath } from 'next/cache';
 import type { StudySession } from '@/lib/types';
 import {
   createSessionSchema,
@@ -9,12 +8,13 @@ import {
   type CreateSessionInput,
   type UpdateSessionInput,
 } from '../lib/session-validation';
-import { afterDailyStatsChange } from '../lib/after-daily-stats-change';
+import { afterDailyStatsChange, runSessionFollowups } from '../lib/after-daily-stats-change';
 import { checkAchievements } from '@/blocks/b7-social/actions/achievement-actions';
 
 interface ActionResult<T = void> {
   data?: T;
   error?: string;
+  warning?: string;
 }
 
 async function getAuthUserId(): Promise<string> {
@@ -60,17 +60,12 @@ export async function createSession(
 
     if (error) return { error: error.message };
 
-    // Update course progress
-    await updateCourseProgress(supabase, parsed.courseId, parsed.modulesCompleted, parsed.durationMinutes);
-
-    await afterDailyStatsChange(supabase, userId, parsed.date);
-
-    // Check for session-based achievements
-    await checkAchievements('session_logged').catch(() => {});
-
-    revalidatePath('/progress');
-    revalidatePath('/courses');
-    return { data: data as StudySession };
+    const followups = await runSessionFollowups(
+      () => updateCourseProgress(supabase, parsed.courseId, parsed.modulesCompleted, parsed.durationMinutes),
+      () => afterDailyStatsChange(supabase, userId, parsed.date),
+      () => checkAchievements('session_logged')
+    );
+    return { data: data as StudySession, ...followups };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -122,8 +117,6 @@ export async function updateSession(
 
     if (error) return { error: error.message };
 
-    await afterDailyStatsChange(supabase, userId, existing.study_date);
-
     // Update course progress if modules or duration changed
     const modulesDiff = parsed.modulesCompleted !== undefined
       ? parsed.modulesCompleted - existing.modules_completed
@@ -131,13 +124,11 @@ export async function updateSession(
     const durationDiff = parsed.durationMinutes !== undefined
       ? parsed.durationMinutes - existing.duration_minutes
       : 0;
-    if (modulesDiff !== 0 || durationDiff !== 0) {
-      await updateCourseProgress(supabase, existing.course_id, modulesDiff, durationDiff);
-    }
-
-    revalidatePath('/progress');
-    revalidatePath('/courses');
-    return { data: data as StudySession };
+    const followups = await runSessionFollowups(
+      () => afterDailyStatsChange(supabase, userId, existing.study_date),
+      () => updateCourseProgress(supabase, existing.course_id, modulesDiff, durationDiff)
+    );
+    return { data: data as StudySession, ...followups };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -171,19 +162,10 @@ export async function deleteSession(
 
     if (error) return { error: error.message };
 
-    await afterDailyStatsChange(supabase, userId, existing.study_date);
-
-    // Subtract from course progress
-    await updateCourseProgress(
-      supabase,
-      existing.course_id,
-      -existing.modules_completed,
-      -existing.duration_minutes
+    return await runSessionFollowups(
+      () => afterDailyStatsChange(supabase, userId, existing.study_date),
+      () => updateCourseProgress(supabase, existing.course_id, -existing.modules_completed, -existing.duration_minutes)
     );
-
-    revalidatePath('/progress');
-    revalidatePath('/courses');
-    return {};
   } catch (e) {
     return { error: (e as Error).message };
   }
