@@ -56,6 +56,11 @@ You build one task, commit it on your branch and report. You never merge or push
    - Vitest globals are on, but import `beforeEach` and friends from `vitest`: the type
      check doesn't know the globals.
    - A migration must also work on a database that already has data.
+   - When you change pages, components or styles, read `.agents/skills/impeccable/SKILL.md`
+     and use its `polish` command on the screens you changed. Keep the existing look and use
+     the variables in `src/app/globals.css`. Don't run its `init` or start a new design (both
+     wait for the user's answer), and don't turn on its hooks. If the task needs a
+     new visual direction, stop and report it.
 7. **Run the checks** in `AGENTS.md` for what you changed. Fix failures you caused and
    report the others. Never skip a test or narrow what a check covers to make it pass.
 8. **Commit** each finished step, only your own paths, never `git add -A`. Uncommitted

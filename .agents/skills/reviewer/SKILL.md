@@ -29,7 +29,10 @@ builder through the orchestrator.
    - cron jobs that run twice or time out: duplicate analyses, notifications or AI cost;
    - `daily_stats` counted twice: a trigger adds each new session and `upsertDailyStats`
      recalculates; edits and deletes don't fire the trigger;
-   - dates around midnight, and weeks, outside UTC.
+   - dates around midnight, and weeks, outside UTC;
+   - when pages, components or styles changed: the rules in
+     `.agents/skills/web-design-guidelines/SKILL.md`. Accessibility, focus, form and overflow
+     failures are findings; style and wording go under Notes. Project docs win over the skill.
 4. **Run the checks** yourself in the builder's worktree. For SQL, RLS or admin queries,
    use the disposable database as in step 4 of `.agents/skills/builder/SKILL.md`. Confirm each new regression
    test fails without the fix, and leave the builder's worktree unchanged:
