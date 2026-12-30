@@ -73,6 +73,8 @@ npm run build                # needs the variables in .env.example; dummy values
 ## Roles
 
 Role skills are in `.agents/skills/` (`.claude/skills` links there).
+Skills there are local copies managed outside this repository. Don't edit or commit them;
+report problems with them instead. If a skill you're told to read is missing, say so.
 
 - If your brief tells you to read a role skill, read it first and follow it.
 - Use `orchestrator` only when the user invokes it or asks you to coordinate agents.
