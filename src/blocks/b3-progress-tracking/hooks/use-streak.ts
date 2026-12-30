@@ -1,11 +1,16 @@
 'use client';
 
+import { invalidateStudyStats } from '../lib/invalidate-study-stats';
+
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { calculateStreaks } from '../lib/streak-calculator';
+import { calculateStreaks } from '@/lib/streak-calculator';
+import type { DailyStat } from '@/lib/types';
 import { fetchStreakData, applyStreakFreeze } from '../actions/stats-actions';
 
 export interface StreakData {
+  todayDate: string;
+  dailyStats: DailyStat[];
   currentStreak: number;
   longestStreak: number;
   freezeCount: number;
@@ -19,29 +24,19 @@ export function useStreak() {
 
   const query = useQuery({
     queryKey: ['streak'],
-    queryFn: async () => {
+    queryFn: async (): Promise<StreakData> => {
       const result = await fetchStreakData();
       if (result.error) throw new Error(result.error);
 
-      const { dailyStats, freezeCount, dailyGoalMinutes } = result.data!;
-      const today = new Date();
-      const streakResult = calculateStreaks(dailyStats, today);
-
-      return {
-        currentStreak: streakResult.currentStreak,
-        longestStreak: streakResult.longestStreak,
-        freezeCount,
-        lastStudyDate: streakResult.lastStudyDate,
-        isStudiedToday: streakResult.isStudiedToday,
-        dailyGoalMinutes,
-      } as StreakData;
+      const { dailyStats, freezeCount, dailyGoalMinutes, todayDate } = result.data!;
+      return { ...calculateStreaks(dailyStats, todayDate), dailyStats, freezeCount, dailyGoalMinutes, todayDate };
     },
     staleTime: 60_000,
     refetchOnWindowFocus: true,
   });
 
   const freezeMutation = useMutation({
-    mutationFn: (date: string) => applyStreakFreeze(date),
+    mutationFn: () => applyStreakFreeze(),
     onSuccess: (result) => {
       if (result.error) {
         toast.error(result.error);
@@ -49,8 +44,7 @@ export function useStreak() {
         toast.success(
           `Streak freeze applied! ${result.data!.remainingFreezes} remaining`
         );
-        queryClient.invalidateQueries({ queryKey: ['streak'] });
-        queryClient.invalidateQueries({ queryKey: ['daily-stats'] });
+        invalidateStudyStats(queryClient);
       }
     },
     onError: (error) => toast.error(error.message),

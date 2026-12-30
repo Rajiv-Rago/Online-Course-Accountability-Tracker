@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const createSessionSchema = z.object({
   courseId: z.string().uuid('Invalid course ID'),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date format'),
+  date: z.string().date('Invalid date'),
   durationMinutes: z
     .number()
     .int()

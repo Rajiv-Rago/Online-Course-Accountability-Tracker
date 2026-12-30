@@ -1,6 +1,7 @@
 'use client';
 
-import { formatDistanceToNow, format, isToday, isYesterday } from 'date-fns';
+import { format, parseISO } from 'date-fns';
+import { shiftStudyDate } from '@/lib/study-day';
 import { MoreHorizontal, Pencil, Trash2, Clock, BookOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -19,6 +20,7 @@ type SessionWithCourse = StudySession & {
 
 interface SessionItemProps {
   session: SessionWithCourse;
+  todayDate?: string;
   onEdit: (session: SessionWithCourse) => void;
   onDelete: (sessionId: string) => void;
 }
@@ -32,14 +34,13 @@ function formatDuration(minutes: number): string {
   return `${minutes}m`;
 }
 
-function formatSessionDate(dateStr: string): string {
-  const date = new Date(dateStr);
-  if (isToday(date)) return 'Today';
-  if (isYesterday(date)) return 'Yesterday';
-  return format(date, 'MMM d');
+function formatSessionDate(date: string, today?: string): string {
+  if (today === date) return 'Today';
+  if (today && shiftStudyDate(today, -1) === date) return 'Yesterday';
+  return format(parseISO(date), 'MMM d');
 }
 
-export function SessionItem({ session, onEdit, onDelete }: SessionItemProps) {
+export function SessionItem({ session, todayDate, onEdit, onDelete }: SessionItemProps) {
   return (
     <div className="flex items-center gap-4 py-3 px-4 rounded-lg border bg-card hover:bg-accent/50 transition-colors">
       {/* Course name */}
@@ -79,7 +80,7 @@ export function SessionItem({ session, onEdit, onDelete }: SessionItemProps) {
 
       {/* Date */}
       <span className="text-sm text-muted-foreground shrink-0 w-20 text-right">
-        {formatSessionDate(session.started_at)}
+        {formatSessionDate(session.study_date, todayDate)}
       </span>
 
       {/* Actions */}

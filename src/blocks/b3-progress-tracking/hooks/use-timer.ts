@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { toast } from 'sonner';
 import type { StudySession } from '@/lib/types';
 import {
   startTimerSession,
@@ -311,6 +312,7 @@ export function useTimer(): UseTimerReturn {
       setRecoverySession(null);
 
       if (result.error || !result.data) return null;
+      if (result.warning) toast.warning(result.warning);
       return result.data;
     },
     [clearIntervals]

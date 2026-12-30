@@ -2,7 +2,6 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
-import { format, parseISO } from 'date-fns';
 import { getProgressTimeline } from '../actions/visualization-actions';
 import { getCourseColor } from '../lib/chart-colors';
 import type { DateRange } from '../lib/date-utils';
@@ -44,7 +43,7 @@ export function useProgressTimeline(courseIds: string[], dateRange: DateRange) {
     }
 
     for (const session of sessions) {
-      const dateStr = format(parseISO(session.started_at), 'yyyy-MM-dd');
+      const dateStr = session.study_date;
       runningHours[session.course_id] =
         (runningHours[session.course_id] || 0) + session.duration_minutes / 60;
       if (session.modules_completed) {

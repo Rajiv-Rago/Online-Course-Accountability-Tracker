@@ -1,8 +1,6 @@
+import { calculateStreaks } from '@/lib/streak-calculator';
+import { shiftStudyDate, studyDate, studyWeekStart } from '@/lib/study-day';
 import {
-  startOfISOWeek,
-  endOfISOWeek,
-  subWeeks,
-  isWithinInterval,
   differenceInDays,
   differenceInMinutes,
   differenceInHours,
@@ -102,43 +100,12 @@ export interface BuddyActivityItem {
 // ---------------------------------------------------------------------------
 
 /** Get the current date string (YYYY-MM-DD) in the user's timezone */
-export function getTodayDateStr(timezone?: string): string {
-  const now = new Date();
-  if (timezone) {
-    try {
-      // Format as YYYY-MM-DD in the user's timezone
-      const parts = new Intl.DateTimeFormat('en-CA', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        timeZone: timezone,
-      }).format(now);
-      return parts; // en-CA locale formats as YYYY-MM-DD
-    } catch {
-      // fallback to UTC
-    }
-  }
-  return now.toISOString().split('T')[0];
-}
+export const getTodayDateStr = studyDate;
 
 /** Get the current day of week in the user's timezone */
 export function getTodayDayOfWeek(timezone?: string): DayOfWeek {
   const dayNames: DayOfWeek[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-  if (timezone) {
-    try {
-      const weekday = new Intl.DateTimeFormat('en-US', {
-        weekday: 'short',
-        timeZone: timezone,
-      }).format(new Date()).toLowerCase();
-      const map: Record<string, DayOfWeek> = {
-        sun: 'sun', mon: 'mon', tue: 'tue', wed: 'wed', thu: 'thu', fri: 'fri', sat: 'sat',
-      };
-      return map[weekday] ?? dayNames[new Date().getDay()];
-    } catch {
-      // fallback
-    }
-  }
-  return dayNames[new Date().getDay()];
+  return dayNames[new Date(getTodayDateStr(timezone) + 'T00:00:00Z').getUTCDay()];
 }
 
 // ---------------------------------------------------------------------------
@@ -169,78 +136,23 @@ export function getGreeting(timezone?: string): string {
 }
 
 export function calculateStreak(dailyStats: DailyStat[], timezone?: string): number {
-  if (dailyStats.length === 0) return 0;
-
-  // dailyStats are ordered DESC by date
-  const sorted = [...dailyStats].sort(
-    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-  );
-
-  // Use the user's timezone to determine "today"
-  const todayStr = getTodayDateStr(timezone);
-  const todayDate = new Date(todayStr + 'T00:00:00');
-  const yesterdayDate = new Date(todayDate);
-  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-
-  let streak = 0;
-  let checkDate = todayDate;
-
-  // Start from today; if today is not a streak day, try yesterday as starting point
-  const firstStatDate = new Date(sorted[0].date + 'T00:00:00');
-  if (firstStatDate.getTime() === todayDate.getTime()) {
-    if (!sorted[0].streak_day) return 0;
-  } else if (firstStatDate.getTime() === yesterdayDate.getTime()) {
-    checkDate = yesterdayDate;
-  } else {
-    return 0;
-  }
-
-  for (const stat of sorted) {
-    const statDate = new Date(stat.date + 'T00:00:00');
-    if (statDate.getTime() === checkDate.getTime()) {
-      if (stat.streak_day) {
-        streak++;
-        checkDate = new Date(checkDate);
-        checkDate.setDate(checkDate.getDate() - 1);
-      } else {
-        break;
-      }
-    } else if (statDate.getTime() < checkDate.getTime()) {
-      break;
-    }
-  }
-
-  return streak;
+  return calculateStreaks(dailyStats, studyDate(timezone)).currentStreak;
 }
 
-export function calculateWeeklyHours(dailyStats: DailyStat[]): number {
-  const now = new Date();
-  const weekStart = startOfISOWeek(now);
-  const weekEnd = endOfISOWeek(now);
-
+function hoursForWeek(dailyStats: DailyStat[], weekStart: string): number {
+  const nextWeek = shiftStudyDate(weekStart, 7);
   const totalMinutes = dailyStats
-    .filter((s) => {
-      const date = parseISO(s.date);
-      return isWithinInterval(date, { start: weekStart, end: weekEnd });
-    })
-    .reduce((sum, s) => sum + s.total_minutes, 0);
-
+    .filter((day) => day.date >= weekStart && day.date < nextWeek)
+    .reduce((sum, day) => sum + day.total_minutes, 0);
   return Math.round((totalMinutes / 60) * 10) / 10;
 }
 
-export function calculatePreviousWeekHours(dailyStats: DailyStat[]): number {
-  const now = new Date();
-  const prevWeekStart = startOfISOWeek(subWeeks(now, 1));
-  const prevWeekEnd = endOfISOWeek(subWeeks(now, 1));
+export function calculateWeeklyHours(dailyStats: DailyStat[], timezone?: string): number {
+  return hoursForWeek(dailyStats, studyWeekStart(studyDate(timezone)));
+}
 
-  const totalMinutes = dailyStats
-    .filter((s) => {
-      const date = parseISO(s.date);
-      return isWithinInterval(date, { start: prevWeekStart, end: prevWeekEnd });
-    })
-    .reduce((sum, s) => sum + s.total_minutes, 0);
-
-  return Math.round((totalMinutes / 60) * 10) / 10;
+export function calculatePreviousWeekHours(dailyStats: DailyStat[], timezone?: string): number {
+  return hoursForWeek(dailyStats, shiftStudyDate(studyWeekStart(studyDate(timezone)), -7));
 }
 
 export function calculateOverallProgress(courses: Course[]): number {

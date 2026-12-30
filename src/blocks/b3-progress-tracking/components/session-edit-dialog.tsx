@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import {
   Dialog,
   DialogContent,
@@ -64,7 +64,7 @@ export function SessionEditDialog({
           <div className="space-y-1">
             <Label className="text-muted-foreground">Date</Label>
             <p className="text-sm font-medium">
-              {format(new Date(session.started_at), 'PPP')}
+              {format(parseISO(session.study_date), 'PPP')}
             </p>
           </div>
 

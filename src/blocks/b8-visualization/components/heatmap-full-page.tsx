@@ -18,11 +18,10 @@ import type { DaySessionRow } from '../actions/visualization-actions';
 export function HeatmapFullPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const currentYear = new Date().getFullYear();
   const yearParam = searchParams.get('year');
-  const year = yearParam ? parseInt(yearParam, 10) : currentYear;
-
-  const { data, isLoading, error, refetch } = useHeatmapData(year);
+  const requestedYear = yearParam ? Number(yearParam) : undefined;
+  const { data, isLoading, error, refetch } = useHeatmapData(requestedYear);
+  const year = data?.year ?? requestedYear;
 
   const [selectedDay, setSelectedDay] = useState<{
     cell: HeatmapCell;
@@ -31,6 +30,7 @@ export function HeatmapFullPage() {
   } | null>(null);
 
   const handleYearChange = (delta: number) => {
+    if (year === undefined) return;
     const newYear = year + delta;
     const params = new URLSearchParams(searchParams.toString());
     params.set('year', String(newYear));
@@ -39,10 +39,7 @@ export function HeatmapFullPage() {
 
   const handleDayClick = async (cell: HeatmapCell) => {
     setSelectedDay({ cell, sessions: [], loading: true });
-    const result = await getSessionsForDay({
-      date: cell.date,
-      tzOffsetMinutes: new Date().getTimezoneOffset(),
-    });
+    const result = await getSessionsForDay({ date: cell.date });
     if (result.error) {
       setSelectedDay({ cell, sessions: [], loading: false });
       return;
@@ -68,6 +65,7 @@ export function HeatmapFullPage() {
             size="icon"
             className="h-8 w-8"
             onClick={() => handleYearChange(-1)}
+            disabled={year === undefined}
           >
             <ChevronLeft className="h-4 w-4" />
           </Button>
@@ -77,7 +75,7 @@ export function HeatmapFullPage() {
             size="icon"
             className="h-8 w-8"
             onClick={() => handleYearChange(1)}
-            disabled={year >= currentYear}
+            disabled={!data || data.year >= data.currentYear}
           >
             <ChevronRight className="h-4 w-4" />
           </Button>
@@ -102,7 +100,7 @@ export function HeatmapFullPage() {
               <StudyHeatmap
                 cells={data.cells}
                 totalWeeks={data.totalWeeks}
-                year={year}
+                year={data.year}
                 onDayClick={handleDayClick}
               />
             </CardContent>

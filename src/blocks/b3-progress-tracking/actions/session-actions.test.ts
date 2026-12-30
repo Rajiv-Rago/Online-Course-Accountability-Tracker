@@ -20,7 +20,6 @@ describe('createSession', () => {
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
     mockClient.__setResult('study_sessions', 'select', { data: [], error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { createSession } = await import('./session-actions');
     const result = await createSession({
@@ -40,6 +39,7 @@ describe('createSession', () => {
     const insertedData = insertCalls[0].data as Record<string, unknown>;
     expect(insertedData.user_id).toBe(DEFAULT_USER.id);
     expect(insertedData.course_id).toBe(session.course_id);
+    expect(insertedData.study_date).toBe('2024-06-15');
     expect(insertedData.duration_minutes).toBe(45);
     expect(insertedData.modules_completed).toBe(2);
     expect(insertedData.session_type).toBe('manual');
@@ -64,7 +64,6 @@ describe('createSession', () => {
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
     mockClient.__setResult('study_sessions', 'select', { data: [], error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { createSession } = await import('./session-actions');
     await createSession({
@@ -91,7 +90,6 @@ describe('createSession', () => {
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
     mockClient.__setResult('study_sessions', 'select', { data: [], error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { createSession } = await import('./session-actions');
     await createSession({
@@ -115,7 +113,6 @@ describe('createSession', () => {
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
     mockClient.__setResult('study_sessions', 'select', { data: [], error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { createSession } = await import('./session-actions');
     await createSession({
@@ -128,31 +125,6 @@ describe('createSession', () => {
     const courseUpdates = mockClient.__getCalls('courses', 'update');
     const updateData = courseUpdates[0].data as Record<string, unknown>;
     expect(updateData.status).toBeUndefined(); // no status change
-  });
-
-  it('triggers daily stats recalculation with correct user and date', async () => {
-    const session = buildSession();
-    mockClient.__setResult('study_sessions', 'insert', { data: session, error: null });
-    mockClient.__setResult('courses', 'select', {
-      data: { completed_modules: 0, completed_hours: 0, status: 'in_progress' },
-      error: null,
-    });
-    mockClient.__setResult('courses', 'update', { data: null, error: null });
-    // upsertDailyStats will query sessions for the date
-    mockClient.__setResult('study_sessions', 'select', { data: [], error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
-
-    const { createSession } = await import('./session-actions');
-    await createSession({
-      courseId: session.course_id,
-      date: '2024-06-15',
-      durationMinutes: 30,
-      modulesCompleted: 0,
-    });
-
-    // upsertDailyStats should have been called, which triggers a daily_stats upsert
-    const dailyUpserts = mockClient.__getCalls('daily_stats', 'upsert');
-    expect(dailyUpserts.length).toBeGreaterThanOrEqual(1);
   });
 
   it('returns error when unauthenticated', async () => {
@@ -216,7 +188,6 @@ describe('updateSession', () => {
       error: null,
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { updateSession } = await import('./session-actions');
     await updateSession(existing.id, {
@@ -253,7 +224,6 @@ describe('updateSession', () => {
       error: null,
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { updateSession } = await import('./session-actions');
     await updateSession(existing.id, { durationMinutes: 90, modulesCompleted: 4 });
@@ -273,7 +243,6 @@ describe('updateSession', () => {
 
     mockClient.__setResult('study_sessions', 'select', { data: existing, error: null });
     mockClient.__setResult('study_sessions', 'update', { data: updated, error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
     mockClient.__setResult('study_sessions', 'select', { data: [], error: null });
 
     const { updateSession } = await import('./session-actions');
@@ -298,7 +267,7 @@ describe('updateSession', () => {
   });
 
   it('rejects when session not found', async () => {
-    mockClient.__setResult('study_sessions', 'select', { data: null, error: { message: 'not found' } });
+    mockClient.__setResult('study_sessions', 'select', { data: null, error: { message: 'not found', code: 'PGRST116' } });
 
     const { updateSession } = await import('./session-actions');
     const result = await updateSession('nonexistent', { durationMinutes: 30 });
@@ -320,7 +289,6 @@ describe('deleteSession', () => {
       error: null,
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { deleteSession } = await import('./session-actions');
     const result = await deleteSession(existing.id);
@@ -346,7 +314,6 @@ describe('deleteSession', () => {
       error: null,
     });
     mockClient.__setResult('courses', 'update', { data: null, error: null });
-    mockClient.__setResult('daily_stats', 'upsert', { data: null, error: null });
 
     const { deleteSession } = await import('./session-actions');
     await deleteSession(existing.id);
@@ -372,7 +339,7 @@ describe('deleteSession', () => {
   });
 
   it('returns error when session not found', async () => {
-    mockClient.__setResult('study_sessions', 'select', { data: null, error: { message: 'not found' } });
+    mockClient.__setResult('study_sessions', 'select', { data: null, error: { message: 'not found', code: 'PGRST116' } });
 
     const { deleteSession } = await import('./session-actions');
     const result = await deleteSession('nonexistent');
@@ -449,5 +416,31 @@ describe('fetchSessions', () => {
     const { fetchSessions } = await import('./session-actions');
     const result = await fetchSessions();
     expect(result.error).toBe('DB error');
+  });
+});
+
+
+describe('saved sessions with follow-up failures', () => {
+  it.each([
+    ['create', 'insert', 'courses', 'update'],
+    ['update', 'update', 'daily_stats', 'select'],
+    ['delete', 'delete', 'courses', 'update'],
+  ])('keeps %s successful and reports the warning', async (action, operation, table, query) => {
+    const session = buildSession();
+    mockClient.__setResult('study_sessions', 'select', { data: session, error: null });
+    mockClient.__setResult('study_sessions', operation, { data: session, error: null });
+    mockClient.__setResult('courses', 'select', {
+      data: { completed_modules: 2, completed_hours: 1, status: 'in_progress' },
+      error: null,
+    });
+    mockClient.__setResult(table, query, { data: null, error: { message: 'follow-up failed' } });
+    const { createSession, updateSession, deleteSession } = await import('./session-actions');
+    const result = action === 'create'
+      ? await createSession({ courseId: session.course_id, date: session.study_date, durationMinutes: 15, modulesCompleted: 0 })
+      : action === 'update' ? await updateSession(session.id, { durationMinutes: 15 }) : await deleteSession(session.id);
+
+    expect(result.error).toBeUndefined();
+    expect(result.warning).toBeDefined();
+    if (action !== 'delete') expect(result.data).toEqual(session);
   });
 });

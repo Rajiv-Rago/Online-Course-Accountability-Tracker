@@ -92,6 +92,7 @@ export interface StudySession {
   user_id: string;                              // UUID, FK to user_profiles
   course_id: string;                            // UUID, FK to courses
   started_at: string;                           // ISO 8601 timestamptz
+  study_date: string;                           // Calendar date assigned when recorded
   ended_at: string | null;                      // ISO 8601 timestamptz
   duration_minutes: number;
   modules_completed: number;                    // default 0
@@ -111,7 +112,8 @@ export interface DailyStat {
   session_count: number;                        // default 0
   modules_completed: number;                    // default 0
   courses_studied: string[];                    // JSONB array of course UUID strings
-  streak_day: boolean;                          // default false, true when daily goal met
+  streak_day: boolean;                          // true for 15 minutes of study or a freeze
+  frozen: boolean;
   created_at: string;                           // ISO 8601 timestamptz
   updated_at: string;                           // ISO 8601 timestamptz
 }
@@ -348,6 +350,7 @@ export interface HeatmapDay {
   date: string;                                 // "YYYY-MM-DD"
   total_minutes: number;
   session_count: number;
+  streak_day: boolean;
 }
 
 /** Point on a course progress timeline */

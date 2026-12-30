@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { StudySession } from '@/lib/types';
+import { useDailyStats } from '../hooks/use-daily-stats';
 import { useSessions, useSessionMutations } from '../hooks/use-sessions';
 import { SessionItem } from './session-item';
 import { SessionEditDialog } from './session-edit-dialog';
@@ -37,6 +38,7 @@ export function SessionList({ courseFilter, limit = 10 }: SessionListProps) {
     isFetchingNextPage,
   } = useSessions({ courseId: courseFilter, limit });
   const mutations = useSessionMutations();
+  const { data: stats } = useDailyStats();
 
   const [editingSession, setEditingSession] = useState<SessionWithCourse | null>(null);
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
@@ -107,6 +109,7 @@ export function SessionList({ courseFilter, limit = 10 }: SessionListProps) {
         <SessionItem
           key={session.id}
           session={session}
+          todayDate={stats?.todayDate}
           onEdit={handleEdit}
           onDelete={handleDelete}
         />

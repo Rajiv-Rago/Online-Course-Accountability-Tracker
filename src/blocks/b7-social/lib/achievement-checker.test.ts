@@ -1,3 +1,4 @@
+import { shiftStudyDate } from '@/lib/study-day';
 import { describe, it, expect } from 'vitest';
 import {
   checkFirstSession,
@@ -13,7 +14,6 @@ import {
   checkDedication,
   checkSocialButterfly,
   calculateProgress,
-  calculateConsecutiveStreak,
   countNightSessions,
   countEarlySessions,
 } from './achievement-checker';
@@ -56,27 +56,24 @@ describe('checkMarathon', () => {
 });
 
 describe('checkConsistencyKing', () => {
-  it('returns false with fewer than 14 entries', () => {
-    const stats = Array.from({ length: 13 }, () => ({ total_minutes: 60 }));
-    expect(checkConsistencyKing(stats)).toBe(false);
+  const today = '2026-02-20';
+  const days = (count: number, minutes: (index: number) => number) =>
+    Array.from({ length: count }, (_, index) => ({
+      date: shiftStudyDate(today, -index - 1),
+      total_minutes: minutes(index),
+    }));
+
+  it('requires 14 actual consecutive study days with less than 10% variation', () => {
+    expect(checkConsistencyKing(days(13, () => 60), today)).toBe(false);
+    expect(checkConsistencyKing(days(14, () => 0), today)).toBe(false);
+    expect(checkConsistencyKing(days(14, () => 60), today)).toBe(true);
+    expect(checkConsistencyKing(days(14, (i) => i < 7 ? 120 : 10), today)).toBe(false);
   });
 
-  it('returns false when mean is 0', () => {
-    const stats = Array.from({ length: 14 }, () => ({ total_minutes: 0 }));
-    expect(checkConsistencyKing(stats)).toBe(false);
-  });
-
-  it('returns true with very consistent study times (low variance)', () => {
-    const stats = Array.from({ length: 14 }, () => ({ total_minutes: 60 }));
-    expect(checkConsistencyKing(stats)).toBe(true);
-  });
-
-  it('returns false with high variance in study times', () => {
-    const stats = [
-      ...Array.from({ length: 7 }, () => ({ total_minutes: 120 })),
-      ...Array.from({ length: 7 }, () => ({ total_minutes: 10 })),
-    ];
-    expect(checkConsistencyKing(stats)).toBe(false);
+  it('rejects a gap even when there are 14 otherwise identical study rows', () => {
+    const stats = days(15, () => 60);
+    stats.splice(4, 1);
+    expect(checkConsistencyKing(stats, today)).toBe(false);
   });
 });
 
@@ -179,35 +176,6 @@ describe('calculateProgress', () => {
 
   it('handles missing data gracefully', () => {
     expect(calculateProgress('streak_30', {})).toEqual({ current: 0, target: 30 });
-  });
-});
-
-describe('calculateConsecutiveStreak', () => {
-  it('returns 0 for empty array', () => {
-    expect(calculateConsecutiveStreak([])).toBe(0);
-  });
-
-  it('counts consecutive true values from start', () => {
-    expect(calculateConsecutiveStreak([
-      { date: '2026-02-20', streak_day: true },
-      { date: '2026-02-19', streak_day: true },
-      { date: '2026-02-18', streak_day: true },
-    ])).toBe(3);
-  });
-
-  it('stops at first false', () => {
-    expect(calculateConsecutiveStreak([
-      { date: '2026-02-20', streak_day: true },
-      { date: '2026-02-19', streak_day: false },
-      { date: '2026-02-18', streak_day: true },
-    ])).toBe(1);
-  });
-
-  it('returns 0 when first entry is false', () => {
-    expect(calculateConsecutiveStreak([
-      { date: '2026-02-20', streak_day: false },
-      { date: '2026-02-19', streak_day: true },
-    ])).toBe(0);
   });
 });
 

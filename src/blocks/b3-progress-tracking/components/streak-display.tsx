@@ -1,39 +1,14 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
 import { Flame, Trophy, Snowflake } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { DailyStat } from '@/lib/types';
 import { useStreak } from '../hooks/use-streak';
-import { fetchDailyStats } from '../actions/stats-actions';
-import { subDays, format } from 'date-fns';
 import { StreakCalendar } from './streak-calendar';
 import { StreakFreezeButton } from './streak-freeze-button';
 
 export function StreakDisplay() {
-  const { data: streakData, isLoading, applyFreeze } = useStreak();
-
-  const today = new Date();
-  const ninetyDaysAgo = subDays(today, 89);
-
-  const { data: calendarStats } = useQuery({
-    queryKey: ['streak-calendar'],
-    queryFn: async () => {
-      const result = await fetchDailyStats(
-        format(ninetyDaysAgo, 'yyyy-MM-dd'),
-        format(today, 'yyyy-MM-dd')
-      );
-      if (result.error) throw new Error(result.error);
-      return result.data ?? [];
-    },
-    staleTime: 60_000,
-  });
-
-  const handleFreeze = () => {
-    const yesterday = subDays(new Date(), 1);
-    applyFreeze.mutate(format(yesterday, 'yyyy-MM-dd'));
-  };
+  const { data: streakData, isLoading, error, applyFreeze } = useStreak();
 
   if (isLoading) {
     return (
@@ -47,6 +22,8 @@ export function StreakDisplay() {
       </Card>
     );
   }
+
+  if (error) return <p role="alert">{error.message}</p>;
 
   return (
     <Card>
@@ -86,15 +63,15 @@ export function StreakDisplay() {
         </div>
 
         {/* Calendar */}
-        {calendarStats && (
-          <StreakCalendar dailyStats={calendarStats} today={today} />
+        {streakData && (
+          <StreakCalendar dailyStats={streakData.dailyStats} today={streakData.todayDate} />
         )}
 
         {/* Freeze button */}
-        {streakData && !streakData.isStudiedToday && (
+        {streakData && (
           <StreakFreezeButton
             freezeCount={streakData.freezeCount}
-            onFreeze={handleFreeze}
+            onFreeze={() => applyFreeze.mutate()}
             isLoading={applyFreeze.isPending}
           />
         )}

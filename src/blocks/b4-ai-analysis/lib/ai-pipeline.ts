@@ -1,3 +1,5 @@
+import { readCurrentStreak } from '@/lib/supabase/read-streak';
+import { shiftStudyDate, studyDate } from '@/lib/study-day';
 import { generateObject } from 'ai';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getModel, callWithFallback, DEFAULT_MODEL } from '@/lib/ai/provider-registry';
@@ -69,21 +71,6 @@ const MAX_SESSION_HISTORY_TOKENS = 2000;
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/** Get today's date string in the user's timezone (defaults to UTC). */
-function getTodayInTimezone(timezone: string): string {
-  try {
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-    return formatter.format(new Date()); // "YYYY-MM-DD"
-  } catch {
-    return new Date().toISOString().split('T')[0]; // fallback to UTC
-  }
-}
 
 /** Truncate text and only append "..." if actually truncated. */
 function truncateText(text: string, maxLength: number): string {
@@ -193,7 +180,7 @@ export async function runDailyAnalysis(config?: PipelineConfig): Promise<{
   }
 
   for (const user of users) {
-    const today = getTodayInTimezone(user.timezone ?? 'UTC');
+    const today = studyDate(user.timezone);
     const userModel = config?.model ?? user.preferred_ai_model ?? DEFAULT_MODEL;
 
     // Get in_progress courses for this user
@@ -210,45 +197,39 @@ export async function runDailyAnalysis(config?: PipelineConfig): Promise<{
       continue;
     }
 
-    // H3 fix: Hoist streak query outside per-course loop (streak is per-user, not per-course)
-    const { data: streakData } = await supabase
-      .from('daily_stats')
-      .select('streak_day, date')
-      .eq('user_id', user.id)
-      .order('date', { ascending: false })
-      .limit(30);
-
-    let currentStreak = 0;
-    if (streakData) {
-      for (const day of streakData) {
-        if (day.streak_day) currentStreak++;
-        else break;
-      }
+    let currentStreak: number;
+    try {
+      currentStreak = await readCurrentStreak(supabase, user.id, today);
+    } catch {
+      errors++;
+      continue;
     }
 
     for (const course of courses) {
       try {
         await rateLimiter.acquire();
 
-        // Fetch recent sessions (last 30 days)
-        const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000).toISOString();
-        const { data: sessions } = await supabase
+        const { data: sessions, error: sessionsError } = await supabase
           .from('study_sessions')
-          .select('started_at, duration_minutes, modules_completed')
+          .select('study_date, duration_minutes, modules_completed')
+          .eq('user_id', user.id)
           .eq('course_id', course.id)
-          .gte('started_at', thirtyDaysAgo)
+          .gte('study_date', shiftStudyDate(today, -29))
+          .lte('study_date', today)
+          .not('ended_at', 'is', null)
+          .order('study_date', { ascending: false })
           .order('started_at', { ascending: false });
+        if (sessionsError) throw new Error(sessionsError.message);
 
         const recentSessions: SessionSummary[] = (sessions ?? []).map((s) => ({
-          date: new Date(s.started_at).toISOString().split('T')[0],
+          date: s.study_date,
           durationMinutes: s.duration_minutes,
           modulesCompleted: s.modules_completed,
         }));
 
-        // Calculate days inactive
         const lastSessionDate = recentSessions[0]?.date ?? null;
         const daysInactive = lastSessionDate
-          ? Math.floor((Date.now() - new Date(lastSessionDate).getTime()) / 86400000)
+          ? (Date.parse(today) - Date.parse(lastSessionDate)) / 86400000
           : 30;
 
         // Build prompt context
@@ -312,18 +293,13 @@ export async function runDailyAnalysis(config?: PipelineConfig): Promise<{
           ? calculateExpectedProgress(course.created_at.split('T')[0], course.target_completion_date, today)
           : 0;
 
+        const recentWeekStart = shiftStudyDate(today, -6);
+        const previousWeekStart = shiftStudyDate(recentWeekStart, -7);
         const weekMinutes = recentSessions
-          .filter((s) => {
-            const d = new Date(s.date).getTime();
-            return d >= Date.now() - 7 * 86400000;
-          })
+          .filter((s) => s.date >= recentWeekStart)
           .reduce((sum, s) => sum + s.durationMinutes, 0);
-
         const prevWeekMinutes = recentSessions
-          .filter((s) => {
-            const d = new Date(s.date).getTime();
-            return d >= Date.now() - 14 * 86400000 && d < Date.now() - 7 * 86400000;
-          })
+          .filter((s) => s.date >= previousWeekStart && s.date < recentWeekStart)
           .reduce((sum, s) => sum + s.durationMinutes, 0);
 
         // M3 fix: Only flag streakBroken if course has had at least one session
@@ -445,7 +421,7 @@ export async function generateWeeklyReports(config?: PipelineConfig): Promise<{
   // Get all onboarded users (include preferred model)
   const { data: users, error: usersError } = await supabase
     .from('user_profiles')
-    .select('id, motivation_style, notify_weekly_report, preferred_ai_model')
+    .select('id, motivation_style, notify_weekly_report, preferred_ai_model, timezone')
     .eq('onboarding_completed', true);
 
   if (usersError || !users) {
@@ -501,21 +477,7 @@ export async function generateWeeklyReports(config?: PipelineConfig): Promise<{
       const totalSessions = sessionList.length;
       const totalModules = sessionList.reduce((sum, s) => sum + s.modules_completed, 0);
 
-      // Get streak length
-      const { data: streakData } = await supabase
-        .from('daily_stats')
-        .select('streak_day')
-        .eq('user_id', user.id)
-        .order('date', { ascending: false })
-        .limit(30);
-
-      let streakLength = 0;
-      if (streakData) {
-        for (const day of streakData) {
-          if (day.streak_day) streakLength++;
-          else break;
-        }
-      }
+      const streakLength = await readCurrentStreak(supabase, user.id, studyDate(user.timezone, now));
 
       // M5 fix: Previous week also uses .lt() with exclusive upper bound
       const { data: prevSessions } = await supabase

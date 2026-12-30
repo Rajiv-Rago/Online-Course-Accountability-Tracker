@@ -20,7 +20,7 @@ export function groupSessionsByPeriod(
   const map = new Map<string, GroupedHoursPoint>();
 
   for (const session of sessions) {
-    const date = parseISO(session.started_at);
+    const date = parseISO(session.study_date);
     let key: string;
     let label: string;
 

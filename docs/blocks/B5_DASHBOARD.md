@@ -45,7 +45,7 @@ The Dashboard **never writes data**. All mutations (starting a timer, logging a 
 | Relationship | Table | What B5 Reads |
 |---|---|---|
 | **Owns** | _(none)_ | This block owns no tables. It is strictly read-only. |
-| **Reads** | `user_profiles` | `full_name`, `avatar_url`, `timezone`, `daily_study_goal_minutes`, `preferred_study_days`, `streak_freeze_count` |
+| **Reads** | `user_profiles` | `full_name`, `avatar_url`, `timezone`, `daily_study_goal_mins`, `preferred_study_days` |
 | **Reads** | `courses` | All active/in-progress courses: `title`, `platform`, `completed_modules`, `total_modules`, `completed_hours`, `total_hours`, `target_completion_date`, `priority`, `status`, `sort_order` |
 | **Reads** | `study_sessions` | Recent sessions for activity feed, today's session count/duration |
 | **Reads** | `daily_stats` | Current streak calculation (consecutive `streak_day = true`), today's stats, this week's totals |
@@ -202,7 +202,7 @@ interface TodaysPlanProps {
 
 **Fallback logic (no AI plan available):**
 1. Filter courses with status `in_progress`, order by `priority` ASC then `sort_order` ASC
-2. Suggest duration based on `daily_study_goal_minutes` distributed by priority weight
+2. Suggest duration based on `daily_study_goal_mins` distributed by priority weight
 3. Show generic message: "Based on your priorities, here's a suggested plan."
 
 ---
@@ -535,7 +535,7 @@ interface DashboardData {
 2. If yes, extract `interventions` and `insights` to build the plan
 3. If no, fall back to priority-based plan:
    - Take all `in_progress` courses, ordered by `priority` ASC
-   - Distribute `daily_study_goal_minutes` across courses (P1 gets 50%, P2 gets 30%, rest split evenly)
+   - Distribute `daily_study_goal_mins` across courses (P1 gets 50%, P2 gets 30%, rest split evenly)
 4. Return ordered plan items + AI message (or null)
 
 **Return Type:**
@@ -558,8 +558,8 @@ interface TodaysPlanResult {
 
 | Stat | Calculation |
 |---|---|
-| **Current Streak** | Count consecutive days (backwards from today/yesterday) where `daily_stats.streak_day = true`. If today has no entry yet but yesterday was a streak day, streak is still alive (user may study later today). |
-| **Hours This Week** | Sum `daily_stats.total_minutes` for current ISO week (Monday-Sunday), divide by 60, round to 1 decimal. |
+| **Current Streak** | Count consecutive days (backwards from today/yesterday) where `daily_stats.streak_day = true`. Today and yesterday use the profile time zone. If today does not qualify yet, the streak continues through yesterday when it qualifies. |
+| **Hours This Week** | Sum `daily_stats.total_minutes` for the current Monday–Sunday week in the profile time zone, divide by 60, round to 1 decimal. |
 | **Active Courses** | Count of courses with `status = 'in_progress'`. |
 | **Overall Progress** | Weighted average of all `in_progress` course progress percentages, weighted by `total_hours` (or equal weight if `total_hours` is null). |
 | **Trends** | Compare current week's value to previous week's value. `up` if current > previous, `down` if current < previous, `stable` if equal. |
@@ -613,7 +613,7 @@ export async function getDashboardData() {
     // 1. User profile
     supabase
       .from('user_profiles')
-      .select('full_name, avatar_url, timezone, daily_study_goal_minutes, preferred_study_days, streak_freeze_count')
+      .select('full_name, avatar_url, timezone, daily_study_goal_mins, preferred_study_days')
       .eq('id', user.id)
       .single(),
 
@@ -634,12 +634,13 @@ export async function getDashboardData() {
       .order('started_at', { ascending: false })
       .limit(50),
 
-    // 4. Daily stats (last 60 days for streak calculation)
+    // 4. Daily stats (today and the preceding 365 days for streak calculation)
     supabase
       .from('daily_stats')
       .select('date, total_minutes, session_count, modules_completed, streak_day')
       .eq('user_id', user.id)
-      .gte('date', new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0])
+      .gte('date', shiftStudyDate(today, -365))
+      .lte('date', today)
       .order('date', { ascending: false }),
 
     // 5. Latest AI analysis per course
@@ -730,7 +731,7 @@ Returns array sorted by timestamp DESC, limited to 10 items.
 ```
 Input: daily_stats rows sorted by date DESC
 Algorithm:
-  1. Start from yesterday (or today if today has an entry)
+  1. Start from local yesterday (or local today if streak_day is true)
   2. Walk backwards through consecutive dates
   3. Count consecutive days where streak_day = true
   4. Stop at first gap or streak_day = false
@@ -1108,7 +1109,6 @@ interface UserProfileSummary {
   timezone: string;
   dailyStudyGoalMinutes: number;
   preferredStudyDays: string[];
-  streakFreezeCount: number;
 }
 ```
 
@@ -1124,7 +1124,7 @@ The streak is calculated client-side from `daily_stats` data, but the query to f
 SELECT date, streak_day
 FROM daily_stats
 WHERE user_id = $1
-  AND date >= current_date - interval '60 days'
+  AND date BETWEEN :local_today::date - 365 AND :local_today::date
 ORDER BY date DESC;
 ```
 

@@ -53,7 +53,7 @@ export async function changePassword(formData: {
 export async function exportUserData(): Promise<string> {
   const { supabase, userId } = await getAuthUser();
 
-  const [profile, courses, sessions, stats, analyses, reports, notifications, achievements] =
+  const [profile, courses, sessions, stats, analyses, reports, notifications, achievements, freezeBalance] =
     await Promise.all([
       supabase.from('user_profiles').select('*').eq('id', userId).single(),
       supabase.from('courses').select('*').eq('user_id', userId),
@@ -63,7 +63,12 @@ export async function exportUserData(): Promise<string> {
       supabase.from('weekly_reports').select('*').eq('user_id', userId),
       supabase.from('notifications').select('*').eq('user_id', userId),
       supabase.from('achievements').select('*').eq('user_id', userId),
+      supabase.rpc('get_streak_freeze_balance'),
     ]);
+
+  for (const result of [profile, courses, sessions, stats, analyses, reports, notifications, achievements, freezeBalance]) {
+    if (result.error) throw new Error(result.error.message);
+  }
 
   // Redact sensitive webhook credentials from export
   const profileData = profile.data;
@@ -79,6 +84,7 @@ export async function exportUserData(): Promise<string> {
       courses: courses.data,
       study_sessions: sessions.data,
       daily_stats: stats.data,
+      streak_freeze_balance: freezeBalance.data,
       ai_analyses: analyses.data,
       weekly_reports: reports.data,
       notifications: notifications.data,

@@ -1,3 +1,4 @@
+import { shiftStudyDate, studyDate } from '@/lib/study-day';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { setMockUser, clearMockUser, setMockAdminClient, DEFAULT_USER } from '@/test/helpers/auth';
 import type { MockSupabaseClient } from '@/test/mocks/supabase';
@@ -121,6 +122,46 @@ describe('getWeeklyLeaderboard', () => {
     const userIds = result.data!.map((e) => e.user_id);
     expect(userIds).toContain(DEFAULT_USER.id);
     expect(userIds).toContain(OTHER_USER_ID);
+  });
+
+  it('reads a full year per participant below the API response cap', async () => {
+    const ids = [DEFAULT_USER.id, OTHER_USER_ID, THIRD_USER_ID, '00000000-0000-0000-0000-000000000004'];
+    const zones = ['Asia/Manila', 'America/Los_Angeles', 'UTC', 'Asia/Manila'];
+    mockClient.__setTableResult('study_buddies', {
+      data: ids.slice(1).map((id) => ({ requester_id: ids[0], recipient_id: id })),
+      error: null,
+    });
+    const admin = await setMockAdminClient();
+    admin.__setTableResult('user_profiles', {
+      data: ids.map((id, index) => ({ id, timezone: zones[index] })),
+      error: null,
+    });
+    const history = ids.flatMap((id, index) => Array.from({ length: 365 }, (_, offset) => ({
+      user_id: id,
+      date: shiftStudyDate(studyDate(zones[index]), -offset - 1),
+      streak_day: true,
+    })));
+    const defaultFrom = admin.from.getMockImplementation()!;
+    const queriedIds: string[] = [];
+    admin.from.mockImplementation((table) => {
+      const query = defaultFrom(table);
+      if (table !== 'daily_stats') return query;
+
+      let rows = history;
+      vi.mocked(query.eq as (column: string, userId: string) => unknown).mockImplementation((column, userId) => {
+        expect(column).toBe('user_id');
+        queriedIds.push(userId);
+        rows = rows.filter((row) => row.user_id === userId);
+        return query;
+      });
+      query.then = (resolve: (result: unknown) => void) => resolve({ data: rows.slice(0, 1000), error: null });
+      return query;
+    });
+
+    const { getWeeklyLeaderboard } = await import('./leaderboard-actions');
+    const result = await getWeeklyLeaderboard();
+    expect(queriedIds).toEqual(ids);
+    expect(result.data?.map((entry) => entry.streak)).toEqual([365, 365, 365, 365]);
   });
 
   it('returns error when unauthenticated', async () => {

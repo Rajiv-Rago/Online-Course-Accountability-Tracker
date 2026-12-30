@@ -1,6 +1,6 @@
 'use client';
 
-import { format, startOfWeek, addDays } from 'date-fns';
+import { shiftStudyDate, studyDate, studyWeekStart } from '@/lib/study-day';
 import { TrendingUp, TrendingDown, Minus, Calendar } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -17,7 +17,7 @@ function formatMinutes(minutes: number): string {
 }
 
 export function WeeklyStatsSummary() {
-  const { data, isLoading } = useDailyStats();
+  const { data, isLoading, error } = useDailyStats();
 
   if (isLoading) {
     return (
@@ -36,11 +36,13 @@ export function WeeklyStatsSummary() {
   const comparison = data?.comparison;
 
   // Build daily bar chart data for the week
-  const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
+  if (error) return <p role="alert">{error.message}</p>;
+
+  const weekStart = data?.weekStart ?? studyWeekStart(studyDate());
   const dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   const dailyMinutes = dayLabels.map((_, i) => {
-    const dayStr = format(addDays(weekStart, i), 'yyyy-MM-dd');
+    const dayStr = shiftStudyDate(weekStart, i);
     const stat = data?.thisWeek.find((s) => s.date === dayStr);
     return stat?.total_minutes ?? 0;
   });

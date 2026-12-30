@@ -17,7 +17,7 @@ function formatMinutes(minutes: number): string {
 }
 
 export function DailyStatsSummary() {
-  const { data, isLoading } = useDailyStats();
+  const { data, isLoading, error } = useDailyStats();
 
   if (isLoading) {
     return (
@@ -28,6 +28,8 @@ export function DailyStatsSummary() {
       </div>
     );
   }
+
+  if (error) return <p role="alert">{error.message}</p>;
 
   const todayMinutes = data?.today?.total_minutes ?? 0;
   const todaySessions = data?.today?.session_count ?? 0;

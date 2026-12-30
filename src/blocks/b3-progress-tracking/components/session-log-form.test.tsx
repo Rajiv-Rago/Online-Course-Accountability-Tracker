@@ -18,6 +18,10 @@ vi.mock('next/navigation', () => ({
 }));
 
 const mockMutate = vi.fn();
+vi.mock('@/blocks/b1-user-profile/hooks/use-profile', () => ({
+  useProfile: () => ({ profile: { timezone: 'UTC' }, isLoading: false }),
+}));
+
 vi.mock('../hooks/use-sessions', () => ({
   useSessionMutations: vi.fn(() => ({
     createSession: {

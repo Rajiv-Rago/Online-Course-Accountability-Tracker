@@ -1,4 +1,5 @@
-import { getDay, parseISO, format, startOfYear, endOfYear, eachDayOfInterval, differenceInCalendarWeeks } from 'date-fns';
+import { getDay, format, startOfYear, endOfYear, eachDayOfInterval, differenceInCalendarWeeks, differenceInCalendarDays } from 'date-fns';
+import { calculateStreaks } from '@/lib/streak-calculator';
 import type { HeatmapDay } from '@/lib/types';
 
 export interface HeatmapCell {
@@ -7,6 +8,7 @@ export interface HeatmapCell {
   weekIndex: number;  // 0-52
   minutes: number;
   sessionCount: number;
+  streakDay: boolean;
   level: 0 | 1 | 2 | 3 | 4;
 }
 
@@ -16,8 +18,6 @@ export interface HeatmapGrid {
 }
 
 // Thresholds for heatmap intensity levels
-const INTENSITY_THRESHOLDS = [0, 1, 31, 61, 121]; // 0, 1-30, 31-60, 61-120, 121+
-
 export function assignIntensityLevel(minutes: number): 0 | 1 | 2 | 3 | 4 {
   if (minutes <= 0) return 0;
   if (minutes <= 30) return 1;
@@ -51,9 +51,7 @@ export function generateHeatmapGrid(
   const cells: HeatmapCell[] = days.map((date) => {
     const dateStr = format(date, 'yyyy-MM-dd');
     const dayOfWeek = dayToMondayStart(date);
-    const dayOfYear = Math.floor(
-      (date.getTime() - start.getTime()) / (1000 * 60 * 60 * 24),
-    );
+    const dayOfYear = differenceInCalendarDays(date, start);
     const weekIndex = Math.floor((dayOfYear + firstDayWeekStart) / 7);
 
     const stat = dataMap.get(dateStr);
@@ -66,6 +64,7 @@ export function generateHeatmapGrid(
       weekIndex,
       minutes,
       sessionCount,
+      streakDay: stat?.streak_day ?? false,
       level: assignIntensityLevel(minutes),
     };
   });
@@ -84,14 +83,11 @@ export interface HeatmapSummary {
 
 export function calculateHeatmapSummary(
   cells: HeatmapCell[],
+  today: string,
 ): HeatmapSummary {
   let totalMinutes = 0;
   let totalSessions = 0;
   let totalActiveDays = 0;
-
-  // Streak tracking
-  let currentStreak = 0;
-  let longestStreak = 0;
 
   // Day-of-week aggregation (0=Mon...6=Sun)
   const dayTotals = new Array(7).fill(0);
@@ -100,24 +96,20 @@ export function calculateHeatmapSummary(
   // Month aggregation
   const monthTotals = new Map<string, number>();
 
-  // Filter out future dates to avoid breaking streak with zero-minute future days
-  const today = format(new Date(), 'yyyy-MM-dd');
-  const sortedCells = [...cells]
-    .filter((c) => c.date <= today)
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const recordedDays = cells.filter((cell) => cell.date <= today);
+  const { longestStreak } = calculateStreaks(
+    recordedDays.map((cell) => ({ date: cell.date, streak_day: cell.streakDay })),
+    today
+  );
 
-  for (const cell of sortedCells) {
+  for (const cell of recordedDays) {
     totalMinutes += cell.minutes;
     totalSessions += cell.sessionCount;
 
     if (cell.minutes > 0) {
       totalActiveDays++;
-      currentStreak++;
-      longestStreak = Math.max(longestStreak, currentStreak);
       dayTotals[cell.dayOfWeek] += cell.minutes;
       dayCounts[cell.dayOfWeek]++;
-    } else {
-      currentStreak = 0;
     }
 
     const month = cell.date.substring(0, 7); // YYYY-MM

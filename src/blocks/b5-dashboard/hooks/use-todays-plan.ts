@@ -1,5 +1,6 @@
 'use client';
 
+import { studyDate } from '@/lib/study-day';
 import { useMemo } from 'react';
 import type { Course, AiAnalysis, DayOfWeek } from '@/lib/types';
 import {
@@ -27,7 +28,7 @@ export function useTodaysPlan(
     const todayAnalysis = analyses.find(
       (a) =>
         a.analysis_type === 'daily' &&
-        a.created_at.startsWith(todayStr) &&
+        studyDate(timezone, new Date(a.created_at)) === todayStr &&
         a.interventions &&
         a.interventions.length > 0
     );

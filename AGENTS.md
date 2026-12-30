@@ -52,8 +52,8 @@ npm run build                # needs the variables in .env.example; dummy values
   run it, or anything else, against a hosted database unless the user approves that exact
   change in this chat.
 - Supabase returns errors instead of throwing. Check `error` on every call.
-- Days are not consistent yet: daily stats and streaks use UTC, reminders use the user's
-  time zone. Say which one your change uses.
+- Daily stats, streaks, freezes and reminders use the user's profile time zone.
+  Previously recorded study days keep their dates. Leaderboard and weekly report weeks use UTC.
 
 ## Rules
 
@@ -104,6 +104,35 @@ Run the checks for what you changed, in this order:
      SUPABASE_SERVICE_ROLE_KEY=x CRON_SECRET=x NEXT_PUBLIC_APP_URL=http://localhost:3001 npm run build
    ```
 6. A check on the disposable database, when SQL, RLS or an admin-client query changed
+
+   ```bash
+   .agents/skills/uat-tester/stack.sh db study-days
+   (
+     set -a
+     source /tmp/acct-study-days/env
+     set +a
+     node scripts/check-study-days.mjs
+   )
+   .agents/skills/uat-tester/stack.sh down study-days
+   ```
+
+   To verify migration 00005 against the original schema and historical data:
+
+   ```bash
+   (
+     set -e -o pipefail
+     baseline=$(mktemp -d)
+     git archive 995dd9f .agents/skills/uat-tester supabase/migrations | tar -x -C "$baseline"
+     git -C "$baseline" init -q
+     ln -s "$PWD/node_modules" "$baseline/node_modules"
+     "$baseline/.agents/skills/uat-tester/stack.sh" db study-backfill
+     trap '"$baseline/.agents/skills/uat-tester/stack.sh" down study-backfill' EXIT
+     set -a
+     source /tmp/acct-study-backfill/env
+     set +a
+     node scripts/check-study-days-backfill.mjs
+   )
+   ```
 
 - Report each command with its real result and the commit it ran on. A check you didn't
   run is "not run", with the reason, never "passed".
